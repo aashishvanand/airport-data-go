@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 //go:embed data/airports.json
@@ -22,13 +23,21 @@ var airportsJSON embed.FS
 
 // Airport represents a single airport entry with all available metadata.
 type Airport struct {
-	IATA             string  `json:"iata"`
-	ICAO             string  `json:"icao"`
-	Timezone         string  `json:"time"`
-	UTC              float64 `json:"utc"`
-	CountryCode      string  `json:"country_code"`
-	Continent        string  `json:"continent"`
-	Name             string  `json:"airport"`
+	IATA string `json:"iata"`
+	ICAO string `json:"icao"`
+	// FAACode is the FAA location identifier for US airports whose FAA code is not a
+	// 4-character ICAO code (e.g. "80F"). Empty otherwise.
+	FAACode     string  `json:"faa_code,omitempty"`
+	Timezone    string  `json:"time"`
+	UTC         float64 `json:"utc"`
+	CountryCode string  `json:"country_code"`
+	Continent   string  `json:"continent"`
+	Name        string  `json:"airport"`
+	// City is the city or municipality served (e.g. "New York"). Empty when unknown.
+	City string `json:"city"`
+	// CityCode is the IATA city/metro area code (e.g. "NYC" for JFK, LGA and EWR).
+	// Equals the airport's own IATA code for single-airport cities. Empty when unknown.
+	CityCode         string  `json:"city_code"`
 	Latitude         float64 `json:"latitude"`
 	Longitude        float64 `json:"longitude"`
 	ElevationFt      int     `json:"elevation_ft"`
@@ -46,6 +55,9 @@ type Airport struct {
 type rawAirport struct {
 	IATA             string          `json:"iata"`
 	ICAO             json.RawMessage `json:"icao"`
+	FAACode          string          `json:"faa_code"`
+	City             json.RawMessage `json:"city"`
+	CityCode         json.RawMessage `json:"city_code"`
 	Timezone         string          `json:"time"`
 	UTC              json.RawMessage `json:"utc"`
 	CountryCode      string          `json:"country_code"`
@@ -126,6 +138,9 @@ func convertRawAirport(r rawAirport) Airport {
 	return Airport{
 		IATA:             r.IATA,
 		ICAO:             rawToString(r.ICAO),
+		FAACode:          r.FAACode,
+		City:             rawToString(r.City),
+		CityCode:         rawToString(r.CityCode),
 		Timezone:         r.Timezone,
 		UTC:              rawToFloat64(r.UTC),
 		CountryCode:      r.CountryCode,
@@ -196,12 +211,19 @@ type DistanceMatrix struct {
 }
 
 // FindAirportsFilter defines criteria for advanced airport filtering.
+// Empty fields are ignored. Code fields are case-insensitive.
 type FindAirportsFilter struct {
 	CountryCode         string
 	Continent           string
 	Type                string
 	HasScheduledService *bool
 	MinRunwayFt         int
+	// City matches the city name exactly (use GetAirportsByCity for a fuzzy match).
+	City string
+	// CityCode matches the IATA city/metro code (e.g. "NYC").
+	CityCode string
+	// FAACode matches the FAA location identifier (e.g. "80F").
+	FAACode string
 }
 
 var (
@@ -312,19 +334,20 @@ func GetAirportByIcao(icaoCode string) ([]Airport, error) {
 	return result, nil
 }
 
-// SearchByName searches for airports by name (case-insensitive, minimum 2 characters).
+// SearchByName searches for airports by name. Matching is partial and case- and
+// accent-insensitive ("Zurich" matches "Zürich"); the query needs at least 2 letters or
+// digits. For city-aware, ranked results use Search.
 func SearchByName(query string) ([]Airport, error) {
-	if err := ensureLoaded(); err != nil {
+	if err := ensureSearchIndex(); err != nil {
 		return nil, err
 	}
-	query = strings.TrimSpace(query)
-	if len(query) < 2 {
-		return nil, fmt.Errorf("search query must be at least 2 characters")
+	q := normalizeText(query)
+	if len(q) < 2 {
+		return nil, fmt.Errorf("search query must contain at least 2 letters or digits")
 	}
-	lowerQuery := strings.ToLower(query)
 	var result []Airport
-	for _, a := range airports {
-		if strings.Contains(strings.ToLower(a.Name), lowerQuery) {
+	for i, a := range airports {
+		if strings.Contains(searchKeys[i].name, q) {
 			result = append(result, a)
 		}
 	}
@@ -352,10 +375,20 @@ func haversineDistance(lat1, lon1, lat2, lon2 float64) float64 {
 	return earthRadiusKm * c
 }
 
-// FindNearbyAirports finds airports within a specified radius (km) of given coordinates.
+// FindNearbyAirports finds airports within a specified radius (km) of given coordinates,
+// nearest first. Each result carries its Distance in km.
 func FindNearbyAirports(lat, lon, radiusKm float64) ([]NearbyAirport, error) {
+	return FindNearbyAirportsWithLimit(lat, lon, radiusKm, 0)
+}
+
+// FindNearbyAirportsWithLimit is FindNearbyAirports returning at most limit airports
+// (the nearest ones). A limit of 0 means no limit.
+func FindNearbyAirportsWithLimit(lat, lon, radiusKm float64, limit int) ([]NearbyAirport, error) {
 	if err := ensureLoaded(); err != nil {
 		return nil, err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("invalid limit: must be a positive integer")
 	}
 	var result []NearbyAirport
 	for _, a := range airports {
@@ -364,9 +397,12 @@ func FindNearbyAirports(lat, lon, radiusKm float64) ([]NearbyAirport, error) {
 			result = append(result, NearbyAirport{Airport: a, Distance: math.Round(d*100) / 100})
 		}
 	}
-	sort.Slice(result, func(i, j int) bool {
+	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].Distance < result[j].Distance
 	})
+	if limit > 0 && len(result) > limit {
+		result = result[:limit]
+	}
 	return result, nil
 }
 
@@ -457,30 +493,35 @@ func GetAirportByContinent(continentCode string) ([]Airport, error) {
 // Valid types: large_airport, medium_airport, small_airport, heliport, seaplane_base.
 // The special type "airport" matches large_airport, medium_airport, and small_airport.
 func GetAirportsByType(airportType string) ([]Airport, error) {
+	return GetAirportsByTypeWithLimit(airportType, 0)
+}
+
+// GetAirportsByTypeWithLimit is GetAirportsByType returning at most limit airports.
+// A limit of 0 means no limit.
+func GetAirportsByTypeWithLimit(airportType string, limit int) ([]Airport, error) {
 	if err := ensureLoaded(); err != nil {
 		return nil, err
 	}
+	if limit < 0 {
+		return nil, fmt.Errorf("invalid limit: must be a positive integer")
+	}
 	t := strings.ToLower(strings.TrimSpace(airportType))
 
+	var result []Airport
+	keys := []string{t}
 	if t == "airport" {
-		var result []Airport
-		for _, key := range []string{"large_airport", "medium_airport", "small_airport"} {
-			if indices, ok := typeIndex[key]; ok {
-				for _, idx := range indices {
-					result = append(result, airports[idx])
-				}
+		keys = []string{"large_airport", "medium_airport", "small_airport"}
+	}
+	for _, key := range keys {
+		for _, idx := range typeIndex[key] {
+			if limit > 0 && len(result) >= limit {
+				return result, nil
 			}
+			result = append(result, airports[idx])
 		}
-		return result, nil
 	}
-
-	indices, ok := typeIndex[t]
-	if !ok {
-		return []Airport{}, nil
-	}
-	result := make([]Airport, len(indices))
-	for i, idx := range indices {
-		result[i] = airports[idx]
+	if result == nil {
+		result = []Airport{}
 	}
 	return result, nil
 }
@@ -521,14 +562,14 @@ func isScheduledService(a Airport) bool {
 }
 
 func matchesFilter(a Airport, f *FindAirportsFilter) bool {
-	if f.CountryCode != "" && !strings.EqualFold(a.CountryCode, f.CountryCode) {
+	if f.CountryCode != "" && !strings.EqualFold(a.CountryCode, strings.TrimSpace(f.CountryCode)) {
 		return false
 	}
-	if f.Continent != "" && !strings.EqualFold(a.Continent, f.Continent) {
+	if f.Continent != "" && !strings.EqualFold(a.Continent, strings.TrimSpace(f.Continent)) {
 		return false
 	}
 	if f.Type != "" {
-		ft := strings.ToLower(f.Type)
+		ft := strings.ToLower(strings.TrimSpace(f.Type))
 		at := strings.ToLower(a.Type)
 		if ft == "airport" {
 			if at != "large_airport" && at != "medium_airport" && at != "small_airport" {
@@ -547,6 +588,15 @@ func matchesFilter(a Airport, f *FindAirportsFilter) bool {
 	if f.MinRunwayFt > 0 && a.RunwayLength < f.MinRunwayFt {
 		return false
 	}
+	if f.City != "" && a.City != f.City {
+		return false
+	}
+	if f.CityCode != "" && !strings.EqualFold(a.CityCode, strings.TrimSpace(f.CityCode)) {
+		return false
+	}
+	if f.FAACode != "" && !strings.EqualFold(a.FAACode, strings.TrimSpace(f.FAACode)) {
+		return false
+	}
 	return true
 }
 
@@ -554,26 +604,20 @@ func matchesFilter(a Airport, f *FindAirportsFilter) bool {
 // Advanced Functions
 // ---------------------------------------------------------------------------
 
-// GetAutocompleteSuggestions provides autocomplete suggestions for search interfaces.
-// Returns at most 10 results matching by name or IATA code.
+// GetAutocompleteSuggestions provides up to 10 suggestions for search interfaces.
+// It matches IATA/ICAO codes (including partial ICAO codes), city names, city codes and
+// airport names, ranked like Search without typo tolerance (major airports first).
+// Queries shorter than 2 or longer than 100 characters return an empty slice.
 func GetAutocompleteSuggestions(query string) ([]Airport, error) {
-	if err := ensureLoaded(); err != nil {
+	if err := ensureSearchIndex(); err != nil {
 		return nil, err
 	}
-	query = strings.TrimSpace(query)
-	if len(query) < 1 {
-		return nil, fmt.Errorf("query must be at least 1 character")
+	result := []Airport{}
+	if n := utf8.RuneCountInString(query); n < 2 || n > 100 {
+		return result, nil
 	}
-	lowerQuery := strings.ToLower(query)
-	var result []Airport
-	for _, a := range airports {
-		if strings.Contains(strings.ToLower(a.Name), lowerQuery) ||
-			strings.Contains(strings.ToLower(a.IATA), lowerQuery) {
-			result = append(result, a)
-			if len(result) >= 10 {
-				break
-			}
-		}
+	for _, r := range rankedSearch(query, SearchOptions{Limit: 10, DisableFuzzy: true}) {
+		result = append(result, airports[r.index])
 	}
 	return result, nil
 }
@@ -837,12 +881,12 @@ var (
 )
 
 // ValidateIataCode validates if an IATA code exists in the database.
-// Returns false for codes that don't match the 3-letter uppercase format.
+// The code is case-insensitive; returns false for anything that is not 3 letters.
 func ValidateIataCode(code string) (bool, error) {
 	if err := ensureLoaded(); err != nil {
 		return false, err
 	}
-	c := strings.TrimSpace(code)
+	c := strings.ToUpper(strings.TrimSpace(code))
 	if !iataRegexp.MatchString(c) {
 		return false, nil
 	}
@@ -851,12 +895,12 @@ func ValidateIataCode(code string) (bool, error) {
 }
 
 // ValidateIcaoCode validates if an ICAO code exists in the database.
-// Returns false for codes that don't match the 4-character uppercase format.
+// The code is case-insensitive; returns false for anything that is not 4 letters/digits.
 func ValidateIcaoCode(code string) (bool, error) {
 	if err := ensureLoaded(); err != nil {
 		return false, err
 	}
-	c := strings.TrimSpace(code)
+	c := strings.ToUpper(strings.TrimSpace(code))
 	if !icaoRegexp.MatchString(c) {
 		return false, nil
 	}

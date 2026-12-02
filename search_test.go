@@ -1,0 +1,323 @@
+package airportdata
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// Expected values below come from airport-data-js 4.1.1 on the same dataset.
+
+func codesOf(airports []Airport) []string {
+	out := make([]string, len(airports))
+	for i, a := range airports {
+		out[i] = a.IATA
+		if out[i] == "" {
+			out[i] = a.ICAO
+		}
+	}
+	return out
+}
+
+func searchCodes(t *testing.T, query string, opts *SearchOptions) []string {
+	t.Helper()
+	results, err := Search(query, opts)
+	if err != nil {
+		t.Fatalf("Search(%q): %v", query, err)
+	}
+	airports := make([]Airport, len(results))
+	for i, r := range results {
+		airports[i] = r.Airport
+	}
+	return codesOf(airports)
+}
+
+func TestNormalizeText(t *testing.T) {
+	cases := map[string]string{
+		"Zürich":      "zurich",
+		"Tromsø":      "tromso",
+		"Łódź":        "lodz",
+		"Straße":      "strasse",
+		"São Paulo":   "sao paulo",
+		"  New-York!": "new york",
+		"éte":        "ete",
+		"Hồ Chí Minh": "ho chi minh",
+	}
+	for in, want := range cases {
+		if got := normalizeText(in); got != want {
+			t.Errorf("normalizeText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSearchRanking(t *testing.T) {
+	cases := []struct {
+		query string
+		want  []string
+		match []SearchMatchType
+	}{
+		{"New York", []string{"JFK", "EWR", "LGA", "JRE", "NBP", "NES"}, []SearchMatchType{MatchCity, MatchCityCode, MatchCity}},
+		{"LON", []string{"LHR", "LGW", "STN", "LTN", "LCY", "SEN"}, []SearchMatchType{MatchCityCode}},
+		{"heathrow", []string{"LHR"}, []SearchMatchType{MatchName}},
+		{"frankfrut", []string{"FRA", "HHN", "KFKR", "FFT", "QEF", "K6B4"}, []SearchMatchType{MatchFuzzy}},
+		{"paris", []string{"ORY", "CDG", "BVA", "XCR", "JDP", "JPU"}, nil},
+		{"zurich", []string{"ZRH", "LSMD"}, nil},
+		{"Bombay", []string{"BOM", "HLBU"}, []SearchMatchType{MatchCityCode, MatchFuzzy}},
+		{"lhr", []string{"LHR"}, []SearchMatchType{MatchIATA}},
+		{"EGL", []string{"EGL", "LFDE", "KZ01", "EGLB", "KEG", "YABG"}, nil},
+		{"Tromsø", []string{"TOS"}, nil},
+		{"san fran", []string{"SFO", "SPTE", "SPSF", "SEFM", "PEG", "SI79"}, nil},
+		{"munchen", []string{"MUC", "AGB", "EDNS"}, nil},
+		{"sao paulo", []string{"GRU", "VCP", "CGH", "JHF", "RTE", "OLC"}, nil},
+		{"KJFK", []string{"JFK"}, []SearchMatchType{MatchICAO}},
+		{"tokyo", []string{"NRT", "HND", "OKO", "TYQ", "RJTI"}, nil},
+		{"kiev", []string{"KBP", "IEV", "GML", "KEL"}, nil},
+	}
+	for _, c := range cases {
+		results, err := Search(c.query, &SearchOptions{Limit: 6})
+		if err != nil {
+			t.Fatalf("Search(%q): %v", c.query, err)
+		}
+		got := make([]Airport, len(results))
+		for i, r := range results {
+			got[i] = r.Airport
+		}
+		if codes := codesOf(got); !reflect.DeepEqual(codes, c.want) {
+			t.Errorf("Search(%q) = %v, want %v", c.query, codes, c.want)
+		}
+		for i, m := range c.match {
+			if results[i].MatchType != m {
+				t.Errorf("Search(%q)[%d].MatchType = %s, want %s", c.query, i, results[i].MatchType, m)
+			}
+		}
+	}
+
+	results, _ := Search("New York", nil)
+	if results[0].Score != 8129.57 {
+		t.Errorf("JFK score = %v, want 8129.57", results[0].Score)
+	}
+}
+
+func TestSearchOptions(t *testing.T) {
+	if got := searchCodes(t, "paris", &SearchOptions{ScheduledOnly: true, Limit: 3}); !reflect.DeepEqual(got, []string{"ORY", "CDG", "BVA"}) {
+		t.Errorf("scheduledOnly = %v", got)
+	}
+	if got := searchCodes(t, "london", &SearchOptions{CountryCode: "gb", Types: []string{"large_airport"}}); !reflect.DeepEqual(got, []string{"LHR", "LGW", "STN", "LTN", "LCY"}) {
+		t.Errorf("country/types = %v", got)
+	}
+	if got := searchCodes(t, "frankfrut", &SearchOptions{DisableFuzzy: true}); len(got) != 0 {
+		t.Errorf("DisableFuzzy = %v", got)
+	}
+	for _, bad := range []struct {
+		q    string
+		opts *SearchOptions
+	}{
+		{"!!", nil}, {"a", nil}, {string(make([]byte, 101)), nil},
+		{"paris", &SearchOptions{Limit: 101}}, {"paris", &SearchOptions{Limit: -1}},
+		{"paris", &SearchOptions{CountryCode: "GBR"}}, {"paris", &SearchOptions{Types: []string{" "}}},
+	} {
+		if _, err := Search(bad.q, bad.opts); err == nil {
+			t.Errorf("Search(%q, %+v) should fail", bad.q, bad.opts)
+		}
+	}
+}
+
+func TestAutocompleteUsesRanking(t *testing.T) {
+	cases := map[string][]string{
+		"Lon": {"LHR", "LGW", "STN", "LTN", "LCY", "SEN", "QQW", "BQH", "QQS", "QQK"},
+		"EGL": {"EGL", "LFDE", "KZ01", "EGLB", "KEG", "YABG", "WIHI", "LHR", "LCY", "EGLJ"},
+		"zur": {"ZRH", "LSMD", "NCE", "ERZ", "SZY", "SLSU", "EPRD", "RKZ"},
+	}
+	for q, want := range cases {
+		got, err := GetAutocompleteSuggestions(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if codes := codesOf(got); !reflect.DeepEqual(codes, want) {
+			t.Errorf("GetAutocompleteSuggestions(%q) = %v, want %v", q, codes, want)
+		}
+	}
+	if got, err := GetAutocompleteSuggestions("L"); err != nil || len(got) != 0 {
+		t.Errorf("short query = %v, %v", got, err)
+	}
+}
+
+func TestGetAirportsByCity(t *testing.T) {
+	cases := map[string][]string{
+		"London":    {"LHR", "LGW", "STN", "LCY", "YXU", "KUYF"},
+		"sao paulo": {"GRU", "CGH", "RTE"},
+		"Bombay":    {"BOM"},
+		"New York":  {"JFK", "LGA", "TSS", "JRA", "NYS", "JRB"},
+		"Paris":     {"ORY", "CDG", "KPRG", "LBG", "PRX", "PHT"},
+		"Nowhere":   {},
+	}
+	for city, want := range cases {
+		got, err := GetAirportsByCity(city)
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes := codesOf(got)
+		if len(codes) > 6 {
+			codes = codes[:6]
+		}
+		if !reflect.DeepEqual(codes, want) {
+			t.Errorf("GetAirportsByCity(%q) = %v, want %v", city, codes, want)
+		}
+	}
+	if london, _ := GetAirportsByCity("London"); len(london) != 10 {
+		t.Errorf("London has %d airports, want 10", len(london))
+	}
+	if _, err := GetAirportsByCity(" - "); err == nil {
+		t.Error("empty city should fail")
+	}
+}
+
+func TestGetAirportsByCityCode(t *testing.T) {
+	cases := map[string][]string{
+		"NYC": {"JFK", "EWR", "LGA", "JRE", "NBP", "NES", "NWS", "TSS", "JRA", "NYS", "JRB"},
+		"lon": {"LHR", "LGW", "STN", "LTN", "LCY", "SEN", "QQW", "BQH", "QQS", "QQK", "QQP", "QQU"},
+		"TYO": {"NRT", "HND", "OKO", "TYQ"},
+		"ZZZ": {},
+	}
+	for code, want := range cases {
+		got, err := GetAirportsByCityCode(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if codes := codesOf(got); !reflect.DeepEqual(codes, want) {
+			t.Errorf("GetAirportsByCityCode(%q) = %v, want %v", code, codes, want)
+		}
+	}
+	if _, err := GetAirportsByCityCode("NY"); err == nil {
+		t.Error("2-letter code should fail")
+	}
+}
+
+func TestSearchByNameAccentInsensitive(t *testing.T) {
+	got, err := SearchByName("Zurich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codes := codesOf(got); !reflect.DeepEqual(codes, []string{"ZRH"}) {
+		t.Errorf("SearchByName(Zurich) = %v", codes)
+	}
+	if _, err := SearchByName("!!"); err == nil {
+		t.Error("query without letters should fail")
+	}
+}
+
+func TestNearbyLimitAndOrder(t *testing.T) {
+	all, err := FindNearbyAirports(51.5074, -0.1278, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 26 {
+		t.Errorf("got %d airports, want 26", len(all))
+	}
+	limited, _ := FindNearbyAirportsWithLimit(51.5074, -0.1278, 50, 3)
+	if codes := codesOf([]Airport{limited[0].Airport, limited[1].Airport, limited[2].Airport}); !reflect.DeepEqual(codes, []string{"QQW", "QQU", "QQS"}) || len(limited) != 3 {
+		t.Errorf("limited = %v", codes)
+	}
+	across, _ := FindNearbyAirports(-16.8, -179.99, 100)
+	if len(across) == 0 || across[0].IATA != "TVU" {
+		t.Errorf("antimeridian search should find TVU first, got %v", across)
+	}
+}
+
+func TestTypeLimit(t *testing.T) {
+	got, _ := GetAirportsByTypeWithLimit("large_airport", 3)
+	if codes := codesOf(got); !reflect.DeepEqual(codes, []string{"AAL", "ABE", "ABQ"}) {
+		t.Errorf("large_airport limit = %v", codes)
+	}
+	got, _ = GetAirportsByTypeWithLimit("airport", 5)
+	if len(got) != 5 {
+		t.Errorf("airport limit = %d", len(got))
+	}
+}
+
+func TestNewFieldsAndFilters(t *testing.T) {
+	count, _ := GetAirportCount(nil)
+	if count != 18765 {
+		t.Errorf("count = %d", count)
+	}
+	faa, _ := FindAirports(FindAirportsFilter{FAACode: "80f"})
+	if len(faa) != 1 || faa[0].IATA != "ATE" || faa[0].ICAO != "" || faa[0].FAACode != "80F" {
+		t.Errorf("FAA filter = %+v", faa)
+	}
+	nyc, _ := GetAirportCount(&FindAirportsFilter{CityCode: "nyc"})
+	if nyc != 11 {
+		t.Errorf("NYC count = %d", nyc)
+	}
+	lhr, _ := GetAirportByIata(" lhr ")
+	if lhr[0].ICAO != "EGLL" || lhr[0].City != "London" || lhr[0].CityCode != "LON" {
+		t.Errorf("LHR = %+v", lhr[0])
+	}
+	if ok, _ := ValidateIataCode("sin"); !ok {
+		t.Error("lowercase IATA should validate")
+	}
+	if ok, _ := ValidateIcaoCode("wsss"); !ok {
+		t.Error("lowercase ICAO should validate")
+	}
+	if ok, _ := ValidateIataCode("HBE"); ok {
+		t.Error("HBE was merged into ALY")
+	}
+	aly, _ := GetAirportByIata("ALY")
+	if aly[0].ICAO != "HEAX" || aly[0].ElevationFt != 171 || aly[0].CityCode != "ALY" {
+		t.Errorf("ALY = %+v", aly[0])
+	}
+}
+
+func TestTimeHelpers(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, c := range []struct {
+		code string
+		at   string
+		want float64
+	}{
+		{"JFK", "2026-07-01T12:00:00Z", -4},
+		{"jfk", "2026-12-01T12:00:00Z", -5},
+		{"DEL", "2026-01-01T00:00:00Z", 5.5},
+	} {
+		got, err := GetUtcOffset(c.code, at(c.at))
+		if err != nil || got != c.want {
+			t.Errorf("GetUtcOffset(%s, %s) = %v, %v; want %v", c.code, c.at, got, err, c.want)
+		}
+	}
+	if _, err := GetUtcOffset("ZZZ", time.Time{}); err == nil {
+		t.Error("unknown airport should fail")
+	}
+
+	for _, c := range []struct {
+		code, at string
+		want     AirportLocalTime
+	}{
+		{"LHR", "2026-07-01T12:00:00Z", AirportLocalTime{TimeZone: "Europe/London", ISO: "2026-07-01T13:00:00+01:00", Date: "2026-07-01", Time: "13:00:00", UTCOffset: 1, UTCOffsetString: "+01:00", IsDST: true}},
+		{"KJFK", "2026-11-10T12:00:00Z", AirportLocalTime{TimeZone: "America/New_York", ISO: "2026-11-10T07:00:00-05:00", Date: "2026-11-10", Time: "07:00:00", UTCOffset: -5, UTCOffsetString: "-05:00", IsDST: false}},
+		{"SYD", "2026-01-15T00:00:00Z", AirportLocalTime{TimeZone: "Australia/Sydney", ISO: "2026-01-15T11:00:00+11:00", Date: "2026-01-15", Time: "11:00:00", UTCOffset: 11, UTCOffsetString: "+11:00", IsDST: true}},
+		{"CMN", "2026-03-01T12:00:00Z", AirportLocalTime{TimeZone: "Africa/Casablanca", ISO: "2026-03-01T12:00:00+00:00", Date: "2026-03-01", Time: "12:00:00", UTCOffset: 0, UTCOffsetString: "+00:00", IsDST: true}},
+	} {
+		got, err := GetLocalTime(c.code, at(c.at))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Local = time.Time{}
+		if *got != c.want {
+			t.Errorf("GetLocalTime(%s, %s) = %+v, want %+v", c.code, c.at, *got, c.want)
+		}
+	}
+
+	s, err := FormatAirportTime("NRT", at("2026-11-10T00:00:00Z"), "")
+	if err != nil || s != "Nov 10, 2026, 9:00 AM" {
+		t.Errorf("FormatAirportTime = %q, %v", s, err)
+	}
+	s, _ = FormatAirportTime("NRT", at("2026-11-10T00:00:00Z"), "15:04 MST")
+	if s != "09:00 JST" {
+		t.Errorf("FormatAirportTime layout = %q", s)
+	}
+}
