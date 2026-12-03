@@ -321,3 +321,54 @@ func TestTimeHelpers(t *testing.T) {
 		t.Errorf("FormatAirportTime layout = %q", s)
 	}
 }
+
+func TestSearchMultiWordTypos(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		want  string
+		score float64
+	}{
+		{"John F Kenedy", "JFK", 929.57},
+		{"Charles de Gaule", "CDG", 926.81},
+		{"Kenedy Internatonal", "JFK", 729.57},
+		{"heathrow airprt", "LHR", 927.8},
+	} {
+		got, err := Search(c.query, nil)
+		if err != nil || len(got) == 0 {
+			t.Fatalf("Search(%q) = %v, %v", c.query, got, err)
+		}
+		if got[0].IATA != c.want || got[0].Score != c.score || got[0].MatchType != MatchFuzzy {
+			t.Errorf("Search(%q)[0] = %s %v %s, want %s %v fuzzy", c.query, got[0].IATA, got[0].Score, got[0].MatchType, c.want, c.score)
+		}
+	}
+	got, _ := Search("Kenedy zzzzzz", nil)
+	for _, r := range got {
+		if r.IATA == "JFK" {
+			t.Error("an unrelated word should rule JFK out")
+		}
+	}
+	if got, _ := Search("John F Kenedy", &SearchOptions{DisableFuzzy: true}); len(got) != 0 {
+		t.Errorf("fuzzy disabled: got %d results", len(got))
+	}
+}
+
+func TestRetiredTimeZones(t *testing.T) {
+	all, err := FindAirports(FindAirportsFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range all {
+		if _, retired := legacyTimezones[a.Timezone]; retired {
+			t.Errorf("%s%s uses retired time zone %s", a.IATA, a.ICAO, a.Timezone)
+		}
+	}
+	at := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	goh, err := GetLocalTime("GOH", at)
+	if err != nil || goh.ISO != "2026-07-01T11:00:00-01:00" || goh.TimeZone != "America/Nuuk" {
+		t.Errorf("GOH = %+v, %v", goh, err)
+	}
+	kbp, err := GetLocalTime("KBP", at)
+	if err != nil || kbp.TimeZone != "Europe/Kyiv" {
+		t.Errorf("KBP = %+v, %v", kbp, err)
+	}
+}

@@ -287,6 +287,51 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 		matchedCityCodes[code] = true
 	}
 
+	// Multi-word typos ("john f kenedy"): every query word must match some name word,
+	// as a prefix (0 edits) or within the word's own typo budget, and the summed edits
+	// must stay within the whole query's budget.
+	tokenDistances := map[[2]string]int{}
+	tokenDistance := func(token, target string) int {
+		k := [2]string{token, target}
+		if d, ok := tokenDistances[k]; ok {
+			return d
+		}
+		d := 0
+		if !strings.HasPrefix(target, token) {
+			budget := 0
+			if len(token) >= 8 {
+				budget = 2
+			} else if len(token) >= 4 {
+				budget = 1
+			}
+			d = boundedEditDistance(token, target, budget)
+			if d > budget {
+				d = maxEdits + 1
+			}
+		}
+		tokenDistances[k] = d
+		return d
+	}
+	multiTokenDistance := func(nameTokens []string) int {
+		total := 0
+		for _, t := range qTokens {
+			best := maxEdits + 1
+			for _, n := range nameTokens {
+				if d := tokenDistance(t, n); d < best {
+					best = d
+				}
+				if best == 0 {
+					break
+				}
+			}
+			total += best
+			if total > maxEdits {
+				return maxEdits + 1
+			}
+		}
+		return total
+	}
+
 	var scored []scoredAirport
 	for i := range airports {
 		a := &airports[i]
@@ -328,14 +373,18 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 			if key.city != "" {
 				best = boundedEditDistance(q, key.city, maxEdits)
 			}
-			if best > maxEdits && len(qTokens) == 1 {
-				for _, token := range key.nameTokens {
-					if d := boundedEditDistance(q, token, maxEdits); d < best {
-						best = d
+			if best > maxEdits {
+				if len(qTokens) == 1 {
+					for _, token := range key.nameTokens {
+						if d := boundedEditDistance(q, token, maxEdits); d < best {
+							best = d
+						}
+						if best == 1 {
+							break
+						}
 					}
-					if best == 1 {
-						break
-					}
+				} else if d := multiTokenDistance(key.nameTokens); d < best {
+					best = d
 				}
 			}
 			if best <= maxEdits {

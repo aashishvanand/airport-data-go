@@ -49,7 +49,11 @@ func airportLocation(code string) (*time.Location, error) {
 	if loc, ok := locationCache.Load(a.Timezone); ok {
 		return loc.(*time.Location), nil
 	}
-	loc, err := time.LoadLocation(a.Timezone)
+	name := a.Timezone
+	if current, ok := legacyTimezones[name]; ok {
+		name = current
+	}
+	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load time zone %q: %w", a.Timezone, err)
 	}
@@ -129,4 +133,40 @@ func FormatAirportTime(code string, t time.Time, layout string) (string, error) 
 		layout = DefaultTimeLayout
 	}
 	return instantOrNow(t).In(loc).Format(layout), nil
+}
+
+// legacyTimezones maps retired IANA zone names to their current names. Some zoneinfo
+// databases (minimal Linux images) omit the backward-compatible aliases.
+var legacyTimezones = map[string]string{
+	"America/Godthab":      "America/Nuuk",
+	"America/Pangnirtung":  "America/Iqaluit",
+	"America/Rainy_River":  "America/Winnipeg",
+	"America/Thunder_Bay":  "America/Toronto",
+	"America/Nipigon":      "America/Toronto",
+	"America/Yellowknife":  "America/Edmonton",
+	"America/Montreal":     "America/Toronto",
+	"America/Santa_Isabel": "America/Tijuana",
+	"America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+	"America/Indianapolis": "America/Indiana/Indianapolis",
+	"Europe/Kiev":          "Europe/Kyiv",
+	"Europe/Uzhgorod":      "Europe/Kyiv",
+	"Europe/Zaporozhye":    "Europe/Kyiv",
+	"Asia/Calcutta":        "Asia/Kolkata",
+	"Asia/Katmandu":        "Asia/Kathmandu",
+	"Asia/Rangoon":         "Asia/Yangon",
+	"Asia/Saigon":          "Asia/Ho_Chi_Minh",
+	"Asia/Dacca":           "Asia/Dhaka",
+	"Asia/Thimbu":          "Asia/Thimphu",
+	"Asia/Ulan_Bator":      "Asia/Ulaanbaatar",
+	"Asia/Choibalsan":      "Asia/Ulaanbaatar",
+	"Asia/Chongqing":       "Asia/Shanghai",
+	"Asia/Harbin":          "Asia/Shanghai",
+	"Asia/Kashgar":         "Asia/Urumqi",
+	"Atlantic/Faeroe":      "Atlantic/Faroe",
+	"Australia/Currie":     "Australia/Hobart",
+	"Pacific/Enderbury":    "Pacific/Kanton",
+	"Pacific/Johnston":     "Pacific/Honolulu",
+	"Pacific/Ponape":       "Pacific/Pohnpei",
+	"Pacific/Truk":         "Pacific/Chuuk",
+	"Africa/Asmera":        "Africa/Asmara",
 }
