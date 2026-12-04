@@ -11,6 +11,10 @@ go get github.com/aashishvanand/airport-data-go
 ## Features
 
 - Comprehensive airport database with worldwide coverage
+- Ranked, typo-tolerant search across codes, cities and names (`Search`)
+- City and metro-area lookups (`GetAirportsByCity`, `GetAirportsByCityCode`)
+- DST-aware local time helpers (`GetUtcOffset`, `GetLocalTime`, `FormatAirportTime`)
+- Case- and whitespace-insensitive codes (`"lhr"`, `" LHR "` and `"LHR"` are equivalent)
 - Search by IATA codes, ICAO codes, country, continent, and more
 - Geographic proximity search with customizable radius
 - External links to Wikipedia, airport websites, and flight tracking services
@@ -33,12 +37,15 @@ Each airport is represented by the `Airport` struct:
 ```go
 type Airport struct {
     IATA             string  `json:"iata"`              // 3-letter IATA code
-    ICAO             string  `json:"icao"`              // 4-letter ICAO code
+    ICAO             string  `json:"icao"`              // 4-letter ICAO code ("" when unknown)
+    FAACode          string  `json:"faa_code"`          // FAA identifier for US airports without a 4-letter ICAO code (e.g. "80F")
     Timezone         string  `json:"time"`              // Timezone identifier
-    UTC              float64 `json:"utc"`               // UTC offset
+    UTC              float64 `json:"utc"`               // UTC offset (July snapshot, ignores DST: use GetUtcOffset)
     CountryCode      string  `json:"country_code"`      // 2-letter country code
     Continent        string  `json:"continent"`         // 2-letter continent code (AS, EU, NA, SA, AF, OC, AN)
     Name             string  `json:"airport"`           // Airport name
+    City             string  `json:"city"`              // City or municipality served ("" when unknown)
+    CityCode         string  `json:"city_code"`         // IATA city/metro code, e.g. "NYC", "LON" ("" when unknown)
     Latitude         float64 `json:"latitude"`          // Latitude coordinate
     Longitude        float64 `json:"longitude"`         // Longitude coordinate
     ElevationFt      int     `json:"elevation_ft"`      // Elevation in feet
@@ -118,21 +125,63 @@ airports, err := airportdata.GetAirportByIcao("EGLL")
 
 #### `SearchByName(query string) ([]Airport, error)`
 
-Searches for airports by name (case-insensitive, minimum 2 characters).
+Searches for airports by name (case- and accent-insensitive, at least 2 Latin letters or digits).
 
 ```go
 airports, err := airportdata.SearchByName("Heathrow")
+airports, err = airportdata.SearchByName("Zurich") // matches "Zürich"
+```
+
+#### `Search(query string, opts *SearchOptions) ([]SearchResult, error)`
+
+Unified, ranked search: exact IATA > ICAO > IATA city/metro code > exact city > city prefix >
+name prefix > substring > typo-tolerant match, with major scheduled-service airports first.
+Case- and accent-insensitive. An exact city match pulls in the rest of the metro area, and
+common former names are recognized (Bombay, Peking, Saigon, Kiev, Roma, München, ...).
+Each result embeds the `Airport` plus `Score` and `MatchType`.
+
+```go
+results, err := airportdata.Search("New York", nil) // JFK, EWR, LGA, ...
+results, err = airportdata.Search("LON", nil)       // LHR, LGW, STN, LTN, LCY, SEN
+results, err = airportdata.Search("frankfrut", nil) // typo-tolerant: FRA first
+results, err = airportdata.Search("paris", &airportdata.SearchOptions{
+    Limit:         3,                         // 1-100, default 10
+    ScheduledOnly: true,
+    Types:         []string{"large_airport"},
+    CountryCode:   "FR",
+    DisableFuzzy:  false,
+})
+```
+
+#### `GetAirportsByCity(city string) ([]Airport, error)`
+
+Airports serving a city (case- and accent-insensitive exact match, major airports first).
+Returns an empty slice when nothing matches.
+
+```go
+airports, err := airportdata.GetAirportsByCity("sao paulo") // GRU, CGH, ...
+airports, err = airportdata.GetAirportsByCity("Bombay")     // BOM
+```
+
+#### `GetAirportsByCityCode(cityCode string) ([]Airport, error)`
+
+All airports sharing an IATA city/metro code.
+
+```go
+airports, err := airportdata.GetAirportsByCityCode("NYC") // JFK, EWR, LGA, ...
 ```
 
 ### Geographic Functions
 
 #### `FindNearbyAirports(lat, lon, radiusKm float64) ([]NearbyAirport, error)`
 
-Finds airports within a specified radius of given coordinates.
+Finds airports within a specified radius of given coordinates, nearest first, each with its
+`Distance` in km. `FindNearbyAirportsWithLimit` caps the number of results.
 
 ```go
 nearby, err := airportdata.FindNearbyAirports(51.5074, -0.1278, 100)
 // Returns airports within 100km of London coordinates
+closest3, err := airportdata.FindNearbyAirportsWithLimit(51.5074, -0.1278, 100, 3)
 ```
 
 #### `CalculateDistance(code1, code2 string) (float64, error)`
@@ -189,6 +238,9 @@ largeAirports, err := airportdata.GetAirportsByType("large_airport")
 // Convenience search for all airports
 allAirports, err := airportdata.GetAirportsByType("airport")
 // Returns large_airport, medium_airport, and small_airport
+
+// At most 5 results
+firstFive, err := airportdata.GetAirportsByTypeWithLimit("large_airport", 5)
 ```
 
 #### `GetAirportsByTimezone(timezone string) ([]Airport, error)`
@@ -215,13 +267,36 @@ airports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{
 longRunwayAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{
     MinRunwayFt: 10000,
 })
+
+// City, metro code and FAA identifier filters
+nycAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{CityCode: "NYC"})
+```
+
+### Time Zone & Local Time
+
+These use the airport's IANA time zone and the system zoneinfo database, so they follow
+daylight saving time. A zero `time.Time` means now. Programs deployed where zoneinfo is
+missing (scratch containers, some Windows setups) can add `import _ "time/tzdata"`.
+
+```go
+t := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+offset, err := airportdata.GetUtcOffset("JFK", t) // -4 (EDT); -5 in December
+
+local, err := airportdata.GetLocalTime("LHR", t)
+// local.ISO == "2026-07-01T13:00:00+01:00", local.IsDST == true, local.Local is a time.Time
+
+s, err := airportdata.FormatAirportTime("NRT", t, "")          // "Jul 1, 2026, 9:00 PM"
+s, err = airportdata.FormatAirportTime("NRT", t, "15:04 MST")  // "21:00 JST"
 ```
 
 ### Advanced Functions
 
 #### `GetAutocompleteSuggestions(query string) ([]Airport, error)`
 
-Provides autocomplete suggestions for search interfaces (returns max 10 results).
+Provides up to 10 autocomplete suggestions, ranked like `Search` (codes, partial ICAO codes,
+cities, metro codes and names; major airports first). Queries shorter than 2 characters return
+an empty slice.
 
 ```go
 suggestions, err := airportdata.GetAutocompleteSuggestions("Lon")
