@@ -740,7 +740,7 @@ func TestValidateIcaoCode(t *testing.T) {
 	})
 
 	t.Run("should return false for incorrect format", func(t *testing.T) {
-		for _, code := range []string{"ABC", "ABCDE", "abcd", ""} {
+		for _, code := range []string{"ABC", "ABCDE", "AB1!", ""} {
 			valid, err := ValidateIcaoCode(code)
 			if err != nil {
 				t.Fatalf("unexpected error for '%s': %v", code, err)
