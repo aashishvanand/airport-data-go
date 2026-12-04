@@ -2,6 +2,7 @@ package airportdata
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -104,6 +105,10 @@ func TestSearchOptions(t *testing.T) {
 	}
 	if got := searchCodes(t, "london", &SearchOptions{CountryCode: "gb", Types: []string{"large_airport"}}); !reflect.DeepEqual(got, []string{"LHR", "LGW", "STN", "LTN", "LCY"}) {
 		t.Errorf("country/types = %v", got)
+	}
+	// Validation accepts padded types, so the filter must too.
+	if got := searchCodes(t, "london", &SearchOptions{CountryCode: "gb", Types: []string{" LARGE_AIRPORT "}}); !reflect.DeepEqual(got, []string{"LHR", "LGW", "STN", "LTN", "LCY"}) {
+		t.Errorf("padded types = %v", got)
 	}
 	if got := searchCodes(t, "frankfrut", &SearchOptions{DisableFuzzy: true}); len(got) != 0 {
 		t.Errorf("DisableFuzzy = %v", got)
@@ -300,7 +305,9 @@ func TestTimeHelpers(t *testing.T) {
 		{"LHR", "2026-07-01T12:00:00Z", AirportLocalTime{TimeZone: "Europe/London", ISO: "2026-07-01T13:00:00+01:00", Date: "2026-07-01", Time: "13:00:00", UTCOffset: 1, UTCOffsetString: "+01:00", IsDST: true}},
 		{"KJFK", "2026-11-10T12:00:00Z", AirportLocalTime{TimeZone: "America/New_York", ISO: "2026-11-10T07:00:00-05:00", Date: "2026-11-10", Time: "07:00:00", UTCOffset: -5, UTCOffsetString: "-05:00", IsDST: false}},
 		{"SYD", "2026-01-15T00:00:00Z", AirportLocalTime{TimeZone: "Australia/Sydney", ISO: "2026-01-15T11:00:00+11:00", Date: "2026-01-15", Time: "11:00:00", UTCOffset: 11, UTCOffsetString: "+11:00", IsDST: true}},
-		{"CMN", "2026-03-01T12:00:00Z", AirportLocalTime{TimeZone: "Africa/Casablanca", ISO: "2026-03-01T12:00:00+00:00", Date: "2026-03-01", Time: "12:00:00", UTCOffset: 0, UTCOffsetString: "+00:00", IsDST: true}},
+		// Morocco's Ramadan shift is a negative DST. 2025, because tzdb 2026f makes UTC+0
+		// permanent from October 2026, which turns the 2026 shift into the coming standard.
+		{"CMN", "2025-03-15T12:00:00Z", AirportLocalTime{TimeZone: "Africa/Casablanca", ISO: "2025-03-15T12:00:00+00:00", Date: "2025-03-15", Time: "12:00:00", UTCOffset: 0, UTCOffsetString: "+00:00", IsDST: true}},
 	} {
 		got, err := GetLocalTime(c.code, at(c.at))
 		if err != nil {
@@ -350,16 +357,38 @@ func TestSearchMultiWordTypos(t *testing.T) {
 	if got, _ := Search("John F Kenedy", &SearchOptions{DisableFuzzy: true}); len(got) != 0 {
 		t.Errorf("fuzzy disabled: got %d results", len(got))
 	}
+	// A name match closer than the city match decides the score: "sa josee" is
+	// 2 edits from the city "San Jose" but 1 from the name words "San" + "Jose".
+	if got, _ := Search("sa josee", nil); len(got) == 0 || got[0].IATA != "SJC" {
+		t.Errorf("sa josee: want SJC first, got %d results", len(got))
+	}
+	if got := searchCodes(t, "kenedy john", nil); len(got) == 0 || got[0] != "JFK" {
+		t.Errorf("kenedy john = %v, want JFK first", got)
+	}
 }
 
-func TestRetiredTimeZones(t *testing.T) {
+func TestSearchDistinctNameWords(t *testing.T) {
+	// JFK's name has one "john": a second one must not reuse it, typo or not.
+	for _, q := range []string{"john john kenedy", "john john kennedy"} {
+		for _, code := range searchCodes(t, q, &SearchOptions{Limit: 50}) {
+			if code == "JFK" {
+				t.Errorf("%q should not match JFK", q)
+			}
+		}
+	}
+	if got := searchCodes(t, "john kennedy", nil); len(got) == 0 || got[0] != "JFK" {
+		t.Errorf("john kennedy = %v, want JFK first", got)
+	}
+}
+
+func TestTimeZoneNames(t *testing.T) {
 	all, err := FindAirports(FindAirportsFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range all {
-		if _, retired := legacyTimezones[a.Timezone]; retired {
-			t.Errorf("%s%s uses retired time zone %s", a.IATA, a.ICAO, a.Timezone)
+		if current, retired := tzRenames[a.Timezone]; retired {
+			t.Errorf("%s%s uses retired spelling %s (now %s)", a.IATA, a.ICAO, a.Timezone, current)
 		}
 	}
 	at := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -370,5 +399,71 @@ func TestRetiredTimeZones(t *testing.T) {
 	kbp, err := GetLocalTime("KBP", at)
 	if err != nil || kbp.TimeZone != "Europe/Kyiv" {
 		t.Errorf("KBP = %+v, %v", kbp, err)
+	}
+	// A zone IANA merged into another is still the airport's own zone.
+	yzf, err := GetLocalTime("YZF", time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC))
+	if err != nil || yzf.TimeZone != "America/Yellowknife" || yzf.UTCOffset != -7 {
+		t.Errorf("YZF = %+v, %v", yzf, err)
+	}
+	if yqt, err := GetAirportByIata("YQT"); err != nil || yqt[0].Timezone != "America/Thunder_Bay" {
+		t.Errorf("YQT = %+v, %v", yqt, err)
+	}
+}
+
+func TestAirportsByRetiredTimeZone(t *testing.T) {
+	for _, c := range []struct{ retired, current, member string }{
+		{"Europe/Kiev", "Europe/Kyiv", "KBP"},
+		{" America/Godthab ", "America/Nuuk", "GOH"},
+	} {
+		want, err := GetAirportsByTimezone(c.current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := GetAirportsByTimezone(c.retired)
+		if err != nil || !reflect.DeepEqual(codesOf(got), codesOf(want)) {
+			t.Errorf("GetAirportsByTimezone(%q) = %v, %v; want %v", c.retired, codesOf(got), err, codesOf(want))
+		}
+		if !slices.Contains(codesOf(want), c.member) {
+			t.Errorf("%s missing from %s", c.member, c.current)
+		}
+	}
+	if got, err := GetAirportsByTimezone("America/Yellowknife"); err != nil || !slices.Contains(codesOf(got), "YZF") {
+		t.Errorf("America/Yellowknife = %v, %v", codesOf(got), err)
+	}
+}
+
+func TestPermanentOffsetChangeIsNotDST(t *testing.T) {
+	for _, c := range []struct {
+		code, at string
+		want     bool
+	}{
+		// Moscow: summer time until 2010, permanent UTC+4 from March 2011, UTC+3 from October 2014.
+		{"SVO", "2010-07-01T12:00:00Z", true},
+		{"SVO", "2011-06-01T12:00:00Z", false},
+		{"SVO", "2014-12-01T12:00:00Z", false},
+		// Turkey: summer time in July 2016, made permanent in September 2016.
+		{"IST", "2016-07-01T12:00:00Z", true},
+		{"IST", "2016-11-01T12:00:00Z", false},
+		// Seasonal zones are unchanged, in both hemispheres.
+		{"DUB", "2026-07-01T12:00:00Z", true},
+		{"DUB", "2026-01-15T12:00:00Z", false},
+		{"SYD", "2026-01-15T12:00:00Z", true},
+		{"SYD", "2026-07-01T12:00:00Z", false},
+	} {
+		at, _ := time.Parse(time.RFC3339, c.at)
+		got, err := GetLocalTime(c.code, at)
+		if err != nil || got.IsDST != c.want {
+			t.Errorf("GetLocalTime(%s, %s).IsDST = %v, %v; want %v", c.code, c.at, got, err, c.want)
+		}
+	}
+}
+
+func TestZoneCandidates(t *testing.T) {
+	// Current name first, then its retired spelling, then the zones they link to.
+	if got := zoneCandidates("Europe/Kyiv"); !reflect.DeepEqual(got, []string{"Europe/Kyiv", "Europe/Kiev"}) {
+		t.Errorf("Europe/Kyiv = %v", got)
+	}
+	if got := zoneCandidates("America/Yellowknife"); !reflect.DeepEqual(got, []string{"America/Yellowknife", "America/Edmonton"}) {
+		t.Errorf("America/Yellowknife = %v", got)
 	}
 }

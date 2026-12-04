@@ -283,7 +283,9 @@ func ensureLoaded() error {
 				continentIdx[key] = append(continentIdx[key], i)
 			}
 			if a.Timezone != "" {
-				timezoneIdx[a.Timezone] = append(timezoneIdx[a.Timezone], i)
+				// Keyed by current name, so Europe/Kiev and Europe/Kyiv find the same airports.
+				key := tzKey(a.Timezone)
+				timezoneIdx[key] = append(timezoneIdx[key], i)
 			}
 			if a.Type != "" {
 				key := strings.ToLower(a.Type)
@@ -532,7 +534,7 @@ func GetAirportsByTimezone(timezone string) ([]Airport, error) {
 		return nil, err
 	}
 	tz := strings.TrimSpace(timezone)
-	indices, ok := timezoneIdx[tz]
+	indices, ok := timezoneIdx[tzKey(tz)]
 	if !ok || len(indices) == 0 {
 		return nil, fmt.Errorf("no airports found for timezone: %s", timezone)
 	}

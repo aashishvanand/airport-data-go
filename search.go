@@ -266,7 +266,7 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 	if len(opts.Types) > 0 {
 		typeFilter = make(map[string]bool, len(opts.Types))
 		for _, t := range opts.Types {
-			typeFilter[strings.ToLower(t)] = true
+			typeFilter[strings.ToLower(strings.TrimSpace(t))] = true
 		}
 	}
 	passes := func(a *Airport) bool {
@@ -312,24 +312,60 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 		tokenDistances[k] = d
 		return d
 	}
+	// Every query word must match a different name word; the edits add up and the
+	// total must stay within the query's budget ("john f kenedy" -> John F. Kennedy, but
+	// not "john john kenedy", which has one "john" too many). The cheapest assignment wins.
 	multiTokenDistance := func(nameTokens []string) int {
-		total := 0
-		for _, t := range qTokens {
-			best := maxEdits + 1
-			for _, n := range nameTokens {
-				if d := tokenDistance(t, n); d < best {
-					best = d
-				}
-				if best == 0 {
-					break
+		if len(qTokens) > len(nameTokens) {
+			return maxEdits + 1
+		}
+		type option struct{ d, j int }
+		candidates := make([][]option, len(qTokens))
+		for k, t := range qTokens {
+			for j, n := range nameTokens {
+				if d := tokenDistance(t, n); d <= maxEdits {
+					candidates[k] = append(candidates[k], option{d, j})
 				}
 			}
-			total += best
-			if total > maxEdits {
+			if len(candidates[k]) == 0 {
 				return maxEdits + 1
 			}
+			sort.Slice(candidates[k], func(a, b int) bool {
+				x, y := candidates[k][a], candidates[k][b]
+				return x.d < y.d || (x.d == y.d && x.j < y.j)
+			})
 		}
-		return total
+		// Words with the fewest options first, so dead ends are found early.
+		order := make([]int, len(candidates))
+		for k := range order {
+			order[k] = k
+		}
+		sort.SliceStable(order, func(a, b int) bool { return len(candidates[order[a]]) < len(candidates[order[b]]) })
+		best := maxEdits + 1
+		used := make([]bool, len(nameTokens))
+		var assign func(pos, total int)
+		assign = func(pos, total int) {
+			if total >= best {
+				return
+			}
+			if pos == len(order) {
+				best = total
+				return
+			}
+			for _, o := range candidates[order[pos]] {
+				if total+o.d >= best {
+					break
+				}
+				if used[o.j] {
+					continue
+				}
+				used[o.j] = true
+				assign(pos+1, total+o.d)
+				used[o.j] = false
+			}
+		}
+		assign(0, 0)
+		return best
 	}
 
 	var scored []scoredAirport
@@ -358,7 +394,7 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 			score, matchType = 7000, MatchCity
 		case strings.HasPrefix(key.name, q):
 			score, matchType = 6500, MatchName
-		case allTokensPrefixed(qTokens, key.nameTokens):
+		case allTokensPrefixed(qTokens, key.nameTokens) && (len(qTokens) == 1 || prefixesDistinctWords(qTokens, key.nameTokens)):
 			score, matchType = 5000, MatchName
 		case strings.Contains(key.name, q):
 			score, matchType = 4000, MatchName
@@ -373,13 +409,13 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 			if key.city != "" {
 				best = boundedEditDistance(q, key.city, maxEdits)
 			}
-			if best > maxEdits {
+			if best > 0 {
 				if len(qTokens) == 1 {
 					for _, token := range key.nameTokens {
 						if d := boundedEditDistance(q, token, maxEdits); d < best {
 							best = d
 						}
-						if best == 1 {
+						if best <= 1 {
 							break
 						}
 					}
@@ -434,6 +470,36 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 		scored = scored[:opts.Limit]
 	}
 	return scored
+}
+
+// prefixesDistinctWords reports whether each query word starts a different name word
+// ("john john" needs two "john"s). A small bipartite match: a word takes a free name
+// word, or moves that word's owner to another one.
+func prefixesDistinctWords(qTokens, nameTokens []string) bool {
+	if len(qTokens) > len(nameTokens) {
+		return false
+	}
+	owner := make([]int, len(nameTokens)) // name word -> query word + 1 (0 = free)
+	var place func(qi int, seen []bool) bool
+	place = func(qi int, seen []bool) bool {
+		for ni, n := range nameTokens {
+			if seen[ni] || !strings.HasPrefix(n, qTokens[qi]) {
+				continue
+			}
+			seen[ni] = true
+			if owner[ni] == 0 || place(owner[ni]-1, seen) {
+				owner[ni] = qi + 1
+				return true
+			}
+		}
+		return false
+	}
+	for qi := range qTokens {
+		if !place(qi, make([]bool, len(nameTokens))) {
+			return false
+		}
+	}
+	return true
 }
 
 func allTokensPrefixed(qTokens, nameTokens []string) bool {
