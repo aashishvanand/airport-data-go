@@ -117,14 +117,29 @@ func yearOffsets(loc *time.Location, year int) (int, int) {
 	return jan, jul
 }
 
+// holdsUntilNextYear reports whether a zone keeps offset from local to 1 January of the
+// next year, checked on the 1st and 15th of each remaining month. A temporary shift such
+// as Morocco's Ramadan change (about a month) ends before then; a permanent change does not.
+func holdsUntilNextYear(local time.Time, loc *time.Location, offset int) bool {
+	for month := time.January; month <= time.December; month++ {
+		for _, day := range []int{1, 15} {
+			d := time.Date(local.Year(), month, day, 0, 0, 0, 0, time.UTC)
+			if _, o := d.In(loc).Zone(); d.After(local) && o != offset {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // isDST reports whether local is shifted from its zone's standard offset.
 //
 // The standard offset is the lower of the January/July offsets, which works in both
 // hemispheres and counts a temporary backward shift (Morocco's Ramadan change, a
 // negative DST) as DST.
 //
-// A permanent change of the standard offset is not DST. When the new offset holds all
-// of the next year: a backward change is the new standard (Moscow, October 2014;
+// A permanent change of the standard offset is not DST. When the new offset holds from
+// local through all of the next year: a backward change is the new standard (Moscow, October 2014;
 // Morocco, October 2026); a forward one asks the zone's DST flag, which tells a DST
 // period later made permanent (Turkey, summer 2016) from a new standard (Turkey after
 // September 2016). The flag is only read for forward shifts because zones with negative
@@ -137,7 +152,7 @@ func isDST(local time.Time, loc *time.Location, offset int) bool {
 		return false
 	}
 	if local.Year() < 9999 {
-		if nextJan, nextJul := yearOffsets(loc, local.Year()+1); nextJan == offset && nextJul == offset {
+		if nextJan, nextJul := yearOffsets(loc, local.Year()+1); nextJan == offset && nextJul == offset && holdsUntilNextYear(local, loc, offset) {
 			return offset > standard && local.IsDST()
 		}
 	}
