@@ -702,7 +702,7 @@ func TestValidateIataCode(t *testing.T) {
 	})
 
 	t.Run("should return false for incorrect format", func(t *testing.T) {
-		for _, code := range []string{"ABCD", "AB", "abc", ""} {
+		for _, code := range []string{"ABCD", "AB", "A1C", ""} {
 			valid, err := ValidateIataCode(code)
 			if err != nil {
 				t.Fatalf("unexpected error for '%s': %v", code, err)
