@@ -202,7 +202,7 @@ var cityAliases = map[string][]string{
 	"delhi": {"DEL"}, "goa": {"GOI", "GOX"}, "athens": {"ATH"}, "brussels": {"BRU"},
 	"taipei": {"TPE"}, "nagoya": {"NGO"}, "macau": {"MFM"}, "macao": {"MFM"},
 	"florence": {"FLR"}, "venice": {"VCE"}, "naples": {"NAP"}, "cologne": {"CGN"},
-	"saint petersburg": {"LED"}, "st petersburg": {"LED"}, "rio": {"RIO"},
+	"saint petersburg": {"LED"}, "st petersburg": {"LED"}, "rio": {"RIO"}, "izmir": {"IZM"},
 	// Local names where the data uses the English name
 	"roma": {"ROM"}, "milano": {"MIL"}, "moskva": {"MOW"}, "wien": {"VIE"},
 	"praha": {"PRG"}, "lisboa": {"LIS"}, "geneve": {"GVA"}, "bruxelles": {"BRU"},
@@ -529,7 +529,7 @@ var countryCodeRegexp = regexp.MustCompile(`^[A-Za-z]{2}$`)
 // rest of the metro area, so Search("New York", nil) includes JFK, EWR and LGA.
 //
 // opts may be nil. The query must be at most 100 characters and contain at least
-// 2 letters or digits.
+// 2 Latin letters or digits.
 func Search(query string, opts *SearchOptions) ([]SearchResult, error) {
 	if err := ensureSearchIndex(); err != nil {
 		return nil, err
@@ -538,7 +538,7 @@ func Search(query string, opts *SearchOptions) ([]SearchResult, error) {
 		return nil, fmt.Errorf("search query must not exceed 100 characters")
 	}
 	if len(normalizeText(query)) < 2 {
-		return nil, fmt.Errorf("search query must contain at least 2 letters or digits")
+		return nil, fmt.Errorf("search query must contain at least 2 Latin letters or digits")
 	}
 	o := SearchOptions{}
 	if opts != nil {

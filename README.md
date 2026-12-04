@@ -125,7 +125,7 @@ airports, err := airportdata.GetAirportByIcao("EGLL")
 
 #### `SearchByName(query string) ([]Airport, error)`
 
-Searches for airports by name (case- and accent-insensitive, at least 2 letters or digits).
+Searches for airports by name (case- and accent-insensitive, at least 2 Latin letters or digits).
 
 ```go
 airports, err := airportdata.SearchByName("Heathrow")

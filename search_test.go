@@ -471,3 +471,32 @@ func TestZoneCandidates(t *testing.T) {
 		t.Errorf("America/Yellowknife = %v", got)
 	}
 }
+
+func TestReviewDataFixes(t *testing.T) {
+	izmir, err := GetAirportsByCity("Izmir")
+	if got := codesOf(izmir); err != nil || !reflect.DeepEqual(sortedCopy(got), []string{"ADB", "IGL"}) {
+		t.Errorf("GetAirportsByCity(Izmir) = %v, %v; want ADB and IGL", got, err)
+	}
+	for _, c := range []struct {
+		iata string
+		elev float64
+		city string
+	}{
+		{"CQW", 5730, "Wulong"}, // OurAirports has metres: 1747
+		{"HTT", 9662, "Mengnai"},
+		{"PZI", 6483, "Panzhihua (Renhe)"},
+		{"CXR", 40, "Nha Trang"},
+		{"ENU", 466, "Enugu"},
+	} {
+		a, err := GetAirportByIata(c.iata)
+		if err != nil || float64(a[0].ElevationFt) != c.elev || a[0].City != c.city {
+			t.Errorf("%s = %+v, %v", c.iata, a, err)
+		}
+	}
+}
+
+func sortedCopy(s []string) []string {
+	out := slices.Clone(s)
+	slices.Sort(out)
+	return out
+}

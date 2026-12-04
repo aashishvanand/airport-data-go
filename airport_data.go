@@ -345,7 +345,7 @@ func SearchByName(query string) ([]Airport, error) {
 	}
 	q := normalizeText(query)
 	if len(q) < 2 {
-		return nil, fmt.Errorf("search query must contain at least 2 letters or digits")
+		return nil, fmt.Errorf("search query must contain at least 2 Latin letters or digits")
 	}
 	var result []Airport
 	for i, a := range airports {
@@ -396,14 +396,19 @@ func FindNearbyAirportsWithLimit(lat, lon, radiusKm float64, limit int) ([]Nearb
 	for _, a := range airports {
 		d := haversineDistance(lat, lon, a.Latitude, a.Longitude)
 		if d <= radiusKm {
-			result = append(result, NearbyAirport{Airport: a, Distance: math.Round(d*100) / 100})
+			result = append(result, NearbyAirport{Airport: a, Distance: d})
 		}
 	}
+	// Sort and cut on the exact distance; round only what is returned, so two airports
+	// that round to the same value still come back nearest first.
 	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].Distance < result[j].Distance
 	})
 	if limit > 0 && len(result) > limit {
 		result = result[:limit]
+	}
+	for i := range result {
+		result[i].Distance = math.Round(result[i].Distance*100) / 100
 	}
 	return result, nil
 }
