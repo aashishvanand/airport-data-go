@@ -19,6 +19,8 @@ func haversineDistance(lat1, lon1, lat2, lon2 float64) float64 {
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(degToRad(lat1))*math.Cos(degToRad(lat2))*
 			math.Sin(dLon/2)*math.Sin(dLon/2)
+	// Rounding can push a just above 1 for antipodal points, and Sqrt(1-a) would be NaN.
+	a = math.Min(a, 1)
 	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 	return earthRadiusKm * c
 }

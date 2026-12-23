@@ -82,3 +82,14 @@ func TestNearestMatchesFullScan(t *testing.T) {
 		}
 	}
 }
+
+func TestAntipodalDistanceIsNotNaN(t *testing.T) {
+	half := math.Pi * earthRadiusKm
+	r := rand.New(rand.NewSource(1))
+	for i := 0; i < 200000; i++ {
+		lat, lon := r.Float64()*180-90, r.Float64()*180
+		if d := haversineDistance(lat, lon, -lat, lon-180); math.IsNaN(d) || math.Abs(d-half) > 0.01 {
+			t.Fatalf("distance from %v,%v to its antipode = %v", lat, lon, d)
+		}
+	}
+}
