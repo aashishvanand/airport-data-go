@@ -3,7 +3,7 @@
 # Usage: scripts/release_notes.sh 1.2.0
 set -euo pipefail
 
-version="$1"
+version="${1:?Usage: scripts/release_notes.sh <version>}"
 section=$(awk -v heading="## [$version]" '
   index($0, "## [") == 1 { printing = (index($0, heading) == 1); next }
   printing
