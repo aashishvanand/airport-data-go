@@ -1,7 +1,6 @@
 package airportdata
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -133,8 +132,8 @@ func importanceScore(a *Airport) float64 {
 	if a.IATA != "" {
 		score = 15
 	}
-	if a.RunwayLength > 0 {
-		score += math.Min(float64(a.RunwayLength), 16000) / 1000
+	if a.RunwayLength != nil {
+		score += math.Min(float64(*a.RunwayLength), 16000) / 1000
 	}
 	switch a.Type {
 	case "large_airport":
@@ -148,7 +147,7 @@ func importanceScore(a *Airport) float64 {
 	default:
 		score -= 10
 	}
-	if isScheduledService(*a) {
+	if isScheduledService(a) {
 		score += 40
 	}
 	return score
@@ -215,8 +214,14 @@ func boundedEditDistance(a, b string, max int) int {
 	if d := len(a) - len(b); d > max || -d > max {
 		return max + 1
 	}
-	prev := make([]int, len(b)+1)
-	curr := make([]int, len(b)+1)
+	// Fixed buffers keep the common case off the heap: a fuzzy search compares the query
+	// with every word of every airport name.
+	var prevBuf, currBuf [64]int
+	prev, curr := prevBuf[:], currBuf[:]
+	if len(b) >= len(prevBuf) {
+		prev, curr = make([]int, len(b)+1), make([]int, len(b)+1)
+	}
+	prev, curr = prev[:len(b)+1], curr[:len(b)+1]
 	for j := range prev {
 		prev[j] = j
 	}
@@ -270,7 +275,7 @@ func rankedSearch(query string, opts SearchOptions) []scoredAirport {
 		}
 	}
 	passes := func(a *Airport) bool {
-		if opts.ScheduledOnly && !isScheduledService(*a) {
+		if opts.ScheduledOnly && !isScheduledService(a) {
 			return false
 		}
 		if typeFilter != nil && !typeFilter[strings.ToLower(a.Type)] {
@@ -534,11 +539,8 @@ func Search(query string, opts *SearchOptions) ([]SearchResult, error) {
 	if err := ensureSearchIndex(); err != nil {
 		return nil, err
 	}
-	if utf8.RuneCountInString(query) > 100 {
-		return nil, fmt.Errorf("search query must not exceed 100 characters")
-	}
-	if len(normalizeText(query)) < 2 {
-		return nil, fmt.Errorf("search query must contain at least 2 Latin letters or digits")
+	if err := checkQuery(query); err != nil {
+		return nil, err
 	}
 	o := SearchOptions{}
 	if opts != nil {
@@ -548,17 +550,17 @@ func Search(query string, opts *SearchOptions) ([]SearchResult, error) {
 		o.Limit = 10
 	}
 	if o.Limit < 1 || o.Limit > 100 {
-		return nil, fmt.Errorf("invalid limit: must be between 1 and 100")
+		return nil, invalidf("invalid limit: must be between 1 and 100")
 	}
 	for _, t := range o.Types {
 		if strings.TrimSpace(t) == "" {
-			return nil, fmt.Errorf("invalid types: airport types must be non-empty strings")
+			return nil, invalidf("invalid types: airport types must be non-empty strings")
 		}
 	}
 	if o.CountryCode != "" {
 		cc := strings.TrimSpace(o.CountryCode)
 		if !countryCodeRegexp.MatchString(cc) {
-			return nil, fmt.Errorf("invalid country code: expected a 2-letter code, e.g. \"GB\"")
+			return nil, invalidf("invalid country code: expected a 2-letter code, e.g. \"GB\"")
 		}
 		o.CountryCode = strings.ToUpper(cc)
 	}
@@ -601,8 +603,8 @@ func GetAirportsByCity(city string) ([]Airport, error) {
 		return nil, err
 	}
 	key := normalizeText(city)
-	if key == "" {
-		return nil, fmt.Errorf("city must be a non-empty string")
+	if key == "" || utf8.RuneCountInString(city) > 100 {
+		return nil, invalidf("city must be a non-empty string of at most 100 characters")
 	}
 	seen := map[int]bool{}
 	var indices []int
@@ -632,7 +634,7 @@ func GetAirportsByCityCode(cityCode string) ([]Airport, error) {
 	}
 	code := strings.ToUpper(strings.TrimSpace(cityCode))
 	if !iataRegexp.MatchString(code) {
-		return nil, fmt.Errorf("invalid city code format: provide a 3-letter code, e.g. \"NYC\"")
+		return nil, invalidf("invalid city code format: provide a 3-letter code, e.g. \"NYC\"")
 	}
 	return sortedByImportance(cityCodeIndex[code]), nil
 }

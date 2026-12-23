@@ -42,12 +42,19 @@ If a field gains a new type (`NoneType`, `str` in a numeric field, and so on), c
 and add a test for it. Also read the top of the upstream changelog for data fixes and breaking type changes:
 `git -C ../airport-data-js show origin/main:CHANGELOG.md | head -80`.
 
-Decoder: `rawAirport` uses `json.RawMessage`, together with `rawToFloat64` / `rawToInt` in `airport_data.go`.
-These handle numbers, numeric strings, `""`, and `null`. A null in a string field would still break `Airport`.
+The generator `internal/gendata` is strict: a new field or an unexpected type makes step 3 fail. Update its `record`
+struct and columns, `fieldSetters` in `dataset.go` and the `Airport` struct, and add a test.
 
 ## 3. Regenerate derived files
 
-Nothing to do here. `data/airports.json` is embedded with `go:embed`.
+The library embeds compressed copies of `data/airports.json`, so rebuild them:
+
+```bash
+go generate ./...
+```
+
+`TestEmbeddedDatasetIsCurrent` fails if you forget. `TestDatasetIsValid` checks the data; remove entries from its
+`knownProblems` that upstream has fixed.
 
 ## 4. Check for dependency updates
 
@@ -78,7 +85,7 @@ untracked local files. Also add any decoder or test file you changed (for exampl
 
 ```bash
 git checkout -b data/sync-X.Y.Z
-git add VERSION CHANGELOG.md data/airports.json
+git add VERSION CHANGELOG.md data/airports.json data/airports.columns.gz data/airports.lite.columns.gz
 git commit -m "feat: sync airport data with airport-data-js and bump version to X.Y.Z"
 git push -u origin HEAD
 gh pr create --base main --fill

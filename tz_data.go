@@ -1,5 +1,9 @@
 // Code generated from IANA tzdb 2026f 'backward'; DO NOT EDIT.
 // Same tables as airports/_tz_data.py in airport-data-python (scripts/generate_tz_data.py).
+//
+// There is no go:generate directive because that script lives in the other repository and
+// writes Python. For a new tzdb release, run it there (its docstring has the commands) and
+// copy both tables: TZ_RENAMES to tzRenames and TZ_BACKWARD_LINKS to tzBackwardLinks.
 
 package airportdata
 

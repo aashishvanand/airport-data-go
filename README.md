@@ -8,6 +8,8 @@ A comprehensive Go library for retrieving airport information by IATA codes, ICA
 go get github.com/aashishvanand/airport-data-go
 ```
 
+Requires Go 1.21 or later.
+
 ## Features
 
 - Comprehensive airport database with worldwide coverage
@@ -19,7 +21,7 @@ go get github.com/aashishvanand/airport-data-go
 - Geographic proximity search with customizable radius
 - External links to Wikipedia, airport websites, and flight tracking services
 - Distance calculation between airports
-- Filter by airport type (large_airport, medium_airport, small_airport, heliport, seaplane_base)
+- Filter by airport type (large_airport, medium_airport, small_airport, heliport, seaplane_base, closed)
 - Timezone-based airport lookup
 - Autocomplete suggestions for search interfaces
 - Advanced multi-criteria filtering
@@ -27,8 +29,9 @@ go get github.com/aashishvanand/airport-data-go
 - Bulk operations for multiple airports
 - Code validation utilities
 - Airport ranking by runway length and elevation
+- Tool definitions and a dispatcher for LLM function calling (`AirportTools`, `ExecuteTool`)
 - Zero external dependencies
-- Data embedded at compile time via `//go:embed`
+- Data embedded at compile time via `//go:embed`, compressed to under 1 MB
 
 ## Airport Data Structure
 
@@ -40,7 +43,7 @@ type Airport struct {
     ICAO             string  `json:"icao"`              // 4-letter ICAO code ("" when unknown)
     FAACode          string  `json:"faa_code"`          // FAA identifier for US airports without a 4-letter ICAO code (e.g. "80F")
     Timezone         string  `json:"time"`              // Timezone identifier
-    UTC              float64 `json:"utc"`               // UTC offset (July snapshot, ignores DST: use GetUtcOffset)
+    UTC              float64 `json:"utc"`               // Deprecated: July snapshot, ignores DST. Use GetUtcOffset
     CountryCode      string  `json:"country_code"`      // 2-letter country code
     Continent        string  `json:"continent"`         // 2-letter continent code (AS, EU, NA, SA, AF, OC, AN)
     Name             string  `json:"airport"`           // Airport name
@@ -48,15 +51,24 @@ type Airport struct {
     CityCode         string  `json:"city_code"`         // IATA city/metro code, e.g. "NYC", "LON" ("" when unknown)
     Latitude         float64 `json:"latitude"`          // Latitude coordinate
     Longitude        float64 `json:"longitude"`         // Longitude coordinate
-    ElevationFt      int     `json:"elevation_ft"`      // Elevation in feet
+    ElevationFt      *int    `json:"elevation_ft"`      // Elevation in feet (nil when unknown)
     Type             string  `json:"type"`              // Airport type
     ScheduledService string  `json:"scheduled_service"` // Has scheduled commercial service
     Wikipedia        string  `json:"wikipedia"`         // Wikipedia URL
     Website          string  `json:"website"`           // Official website URL
-    RunwayLength     int     `json:"runway_length"`     // Longest runway in feet
+    RunwayLength     *int    `json:"runway_length"`     // Longest runway in feet (nil when unknown)
     Flightradar24URL string  `json:"flightradar24_url"` // Flightradar24 URL
     RadarboxURL      string  `json:"radarbox_url"`      // Radarbox URL
     FlightawareURL   string  `json:"flightaware_url"`   // FlightAware URL
+}
+```
+
+`ElevationFt` and `RunwayLength` are pointers because 0 ft is a real elevation. Check for nil
+before use, and treat the values as read-only: copies of an airport share them.
+
+```go
+if a.ElevationFt != nil {
+    fmt.Println(*a.ElevationFt, "ft")
 }
 ```
 
@@ -125,7 +137,8 @@ airports, err := airportdata.GetAirportByIcao("EGLL")
 
 #### `SearchByName(query string) ([]Airport, error)`
 
-Searches for airports by name (case- and accent-insensitive, at least 2 Latin letters or digits).
+Searches for airports by name (case- and accent-insensitive, at least 2 Latin letters or digits
+and at most 100 characters).
 
 ```go
 airports, err := airportdata.SearchByName("Heathrow")
@@ -176,7 +189,8 @@ airports, err := airportdata.GetAirportsByCityCode("NYC") // JFK, EWR, LGA, ...
 #### `FindNearbyAirports(lat, lon, radiusKm float64) ([]NearbyAirport, error)`
 
 Finds airports within a specified radius of given coordinates, nearest first, each with its
-`Distance` in km. `FindNearbyAirportsWithLimit` caps the number of results.
+`Distance` in km. `FindNearbyAirportsWithLimit` caps the number of results. Coordinates out of
+range and a radius that is not positive are errors.
 
 ```go
 nearby, err := airportdata.FindNearbyAirports(51.5074, -0.1278, 100)
@@ -202,9 +216,10 @@ Finds the single nearest airport to given coordinates, optionally with filters.
 nearest, err := airportdata.FindNearestAirport(1.35019, 103.994003, nil)
 
 // Find nearest large airport with scheduled service
-nearest, err := airportdata.FindNearestAirport(1.35019, 103.994003, &airportdata.FindAirportsFilter{
+scheduled := true
+nearest, err = airportdata.FindNearestAirport(1.35019, 103.994003, &airportdata.FindAirportsFilter{
     Type:                "large_airport",
-    HasScheduledService: true,
+    HasScheduledService: &scheduled,
 })
 ```
 
@@ -233,7 +248,7 @@ Finds airports by their type.
 
 ```go
 largeAirports, err := airportdata.GetAirportsByType("large_airport")
-// Available types: large_airport, medium_airport, small_airport, heliport, seaplane_base
+// Available types: large_airport, medium_airport, small_airport, heliport, seaplane_base, closed
 
 // Convenience search for all airports
 allAirports, err := airportdata.GetAirportsByType("airport")
@@ -253,14 +268,18 @@ londonAirports, err := airportdata.GetAirportsByTimezone("Europe/London")
 
 #### `FindAirports(filter FindAirportsFilter) ([]Airport, error)`
 
-Finds airports matching multiple criteria.
+Finds airports matching multiple criteria. `FindNearestAirport` and `GetAirportCount` take the
+same filter. Its fields are `IATA`, `ICAO`, `FAACode`, `CountryCode`, `Continent`, `City`,
+`CityCode`, `Name`, `Type`, `Timezone`, `HasScheduledService`, `ScheduledService`, `MinRunwayFt`,
+`RunwayLength`, `ElevationFt` and the URL fields.
 
 ```go
 // Find large airports in Great Britain with scheduled service
+scheduled := true
 airports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{
     CountryCode:         "GB",
     Type:                "large_airport",
-    HasScheduledService: true,
+    HasScheduledService: &scheduled,
 })
 
 // Find airports with minimum runway length
@@ -270,6 +289,9 @@ longRunwayAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilt
 
 // City, metro code and FAA identifier filters
 nycAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{CityCode: "NYC"})
+
+// Time zone filter; retired names such as "Europe/Kiev" work too
+kyivAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{Timezone: "Europe/Kyiv"})
 ```
 
 ### Time Zone & Local Time
@@ -277,6 +299,14 @@ nycAirports, err := airportdata.FindAirports(airportdata.FindAirportsFilter{City
 These use the airport's IANA time zone and the system zoneinfo database, so they follow
 daylight saving time. A zero `time.Time` means now. Programs deployed where zoneinfo is
 missing (scratch containers, some Windows setups) can add `import _ "time/tzdata"`.
+
+Results are only as current as that database. For example, Morocco's change in 2026 needs tzdb
+2026f; on an older system the offset is the old one. Go uses the system's database when there is
+one, even with `time/tzdata` imported. To use another, set the `ZONEINFO` environment variable to
+the path of a `zoneinfo.zip`.
+
+`FormatAirportTime` takes a Go time layout and always writes English month and day names. There
+is no localisation as in airport-data-js; use `local.Local` with a localisation library for that.
 
 ```go
 t := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -339,7 +369,8 @@ stats, err := airportdata.GetAirportStatsByContinent("AS")
 
 #### `GetLargestAirportsByContinent(continentCode string, limit int, sortBy string) ([]Airport, error)`
 
-Gets the largest airports on a continent by runway length or elevation.
+Gets the largest airports on a continent by `"runway"` length or `"elevation"`. The limit is
+1 to 1000; 0 means 10.
 
 ```go
 // Get top 5 airports in Asia by runway length
@@ -353,7 +384,7 @@ highAltitude, err := airportdata.GetLargestAirportsByContinent("SA", 10, "elevat
 
 #### `GetMultipleAirports(codes []string) ([]*Airport, error)`
 
-Fetches multiple airports by their IATA or ICAO codes in one call.
+Fetches multiple airports by their IATA or ICAO codes in one call, at most 500.
 
 ```go
 airports, err := airportdata.GetMultipleAirports([]string{"SIN", "LHR", "JFK", "WSSS"})
@@ -362,7 +393,7 @@ airports, err := airportdata.GetMultipleAirports([]string{"SIN", "LHR", "JFK", "
 
 #### `CalculateDistanceMatrix(codes []string) (*DistanceMatrix, error)`
 
-Calculates distances between all pairs of airports in a list.
+Calculates distances between all pairs of airports in a list of 2 to 100 codes.
 
 ```go
 matrix, err := airportdata.CalculateDistanceMatrix([]string{"SIN", "LHR", "JFK"})
@@ -412,20 +443,68 @@ Checks if an airport has scheduled commercial service.
 operational, err := airportdata.IsAirportOperational("SIN") // true, nil
 ```
 
+### LLM Tools
+
+#### `AirportTools() []ToolDefinition` and `ExecuteTool(name string, args map[string]any) (any, error)`
+
+`AirportTools` returns a JSON Schema definition for every query function, with the names and schemas
+of [airport-data-js/tools](https://github.com/aashishvanand/airport-data-js). `ExecuteTool` checks a
+model's arguments against the schema and calls the function.
+
+```go
+for _, tool := range airportdata.AirportTools() {
+    schema, _ := json.Marshal(tool.Parameters)
+    // Register tool.Name, tool.Description and schema with your LLM SDK.
+}
+
+// When the model calls a tool:
+result, err := airportdata.ExecuteTool("search", map[string]any{"query": "New York", "limit": 3})
+if err != nil {
+    // Send err.Error() back to the model, e.g.
+    // "invalid arguments for search: limit must be an integer"
+}
+output, _ := json.Marshal(result)
+```
+
+Unknown tool names and arguments that are undeclared, missing or out of range return
+`ErrInvalidInput`.
+
 ## Error Handling
 
-All functions return an error as the last return value. Errors are returned for invalid input or when no data is found.
+All functions return an error as the last return value. Use `errors.Is` to tell the kinds apart:
+
+- `ErrInvalidInput`: an argument has the wrong format or is out of range.
+- `ErrNotFound`: the arguments are fine, but no airport matches.
 
 ```go
 airports, err := airportdata.GetAirportByIata("XYZ")
-if err != nil {
+switch {
+case errors.Is(err, airportdata.ErrNotFound):
     fmt.Println(err) // "no data found for IATA code: XYZ"
+case errors.Is(err, airportdata.ErrInvalidInput):
+    fmt.Println(err) // e.g. for "EGLL", which is an ICAO code
 }
 ```
 
+List lookups such as `FindAirports`, `Search` and `GetAirportsByCity` return an empty slice when
+nothing matches.
+
+## Smaller Binaries
+
+The full dataset adds about 0.9 MB to a binary. For less, build with the `airportdata_lite` tag:
+
+```bash
+go build -tags airportdata_lite ./...
+```
+
+This embeds about 0.35 MB: only airports with an IATA code, coordinates rounded to 4 decimals, and
+no URL fields (`GetAirportLinks` returns empty links).
+
 ## Data Source
 
-This library uses a comprehensive dataset of worldwide airports with regular updates to ensure accuracy and completeness.
+The dataset is maintained in [airport-data-js](https://github.com/aashishvanand/airport-data-js) and
+copied here. It is based on [OurAirports](https://ourairports.com/data/), with IATA city codes and
+manual corrections added.
 
 ## Related Libraries
 
