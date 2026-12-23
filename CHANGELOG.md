@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-js/blob/main/CHANGELOG.md), which this library ports.
 
-## [Unreleased]
+## [1.2.0] - 2026-12-24
+
+This release changes the types of two `Airport` fields, so code that reads them needs an update: see Breaking Changes.
 
 ### ⚠️ Breaking Changes
 
@@ -26,6 +28,16 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 
 - **Average elevation in the country and continent stats** counts airports at 0 ft and matches airport-data-js (US 1,284 ft, was 1,301).
 - `GetLargestAirportsByContinent` returns ties in a stable order.
+- Distances between antipodal points can no longer be `NaN`.
+
+### 🗃️ Data
+
+Synced with airport-data-js 4.2.0 (18,766 airports):
+
+- **Runway lengths corrected**: 3,340 corrected, 3,906 filled in and 6 impossible values cleared. Some were in metres (Istanbul IST had 4,100 ft; it is 13,451) or cut short (Buffalo BUF had 15 ft; it is 8,829). This changes results that use runway length: `MinRunwayFt` filters, `GetLargestAirportsByContinent`, average runway lengths and the order of some search results. For example, `Search("Paris", nil)` now starts with CDG instead of ORY.
+- **Added Zaozhuang Yiyun Airport** (ZZH/ZSZF); updated 11 city names and 10 elevations.
+- **Cleared foreign ICAO codes**, the tracker URLs built from them and wrong elevations on 13 Dutch rail and bus stations (such as QAR and QYM).
+- **Bishkek (BSZ) has a city code again.**
 
 ### ⚡ Performance
 
