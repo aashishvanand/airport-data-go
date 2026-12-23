@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-js/blob/main/CHANGELOG.md), which this library ports.
 
+## [Unreleased]
+
+### ⚠️ Breaking Changes
+
+- **`Airport.ElevationFt` and `Airport.RunwayLength` are `*int`**, nil when unknown ([#20](https://github.com/aashishvanand/airport-data-go/issues/20)). Before, an unknown value was 0, the same as a real elevation of 0 ft. In JSON an unknown value is now `null`.
+- **Invalid input is an error** instead of an empty result ([#21](https://github.com/aashishvanand/airport-data-go/issues/21)): coordinates out of range, a radius that is not positive, an empty airport type or time zone, malformed codes, an unknown `sortBy`, a limit outside 1-1000 in `GetLargestAirportsByContinent` (0 still means 10), and names over 100 characters.
+- **Size caps**: 500 codes in `GetMultipleAirports` and 100 in `CalculateDistanceMatrix`.
+
+### 🆕 New Features
+
+- **LLM tools**: `AirportTools` returns the JSON Schema tool definitions of airport-data-js, and `ExecuteTool` validates arguments and calls the function ([#22](https://github.com/aashishvanand/airport-data-go/issues/22)).
+- **`ErrNotFound` and `ErrInvalidInput`** for `errors.Is` ([#24](https://github.com/aashishvanand/airport-data-go/issues/24)).
+- **More filters** in `FindAirportsFilter`: `IATA`, `ICAO`, `Timezone` (retired names work), `Name`, `ScheduledService`, `ElevationFt`, `RunwayLength` and the URL fields.
+- **Lite build**: `-tags airportdata_lite` embeds only airports with an IATA code, without URLs.
+- **Go 1.21 is enough**; 1.26.1 was required before.
+
+### 🐛 Fixes
+
+- **Average elevation in the country and continent stats** counts airports at 0 ft and matches airport-data-js (US 1,284 ft, was 1,301).
+- `GetLargestAirportsByContinent` returns ties in a stable order.
+
+### ⚡ Performance
+
+- The dataset is embedded compressed: 0.9 MB instead of 12.2 MB in every binary ([#23](https://github.com/aashishvanand/airport-data-go/issues/23)).
+- `FindNearbyAirports` and `FindNearestAirport` use a latitude index instead of scanning every airport.
+
+### 🔧 Tooling
+
+- CI tests Go 1.21 and the two latest releases, validates the dataset, and runs gofmt, staticcheck, govulncheck, CodeQL and OpenSSF Scorecard. A weekly job reports when the dataset differs from airport-data-js.
+- GitHub Releases quote the changelog section of the version.
+- `Airport.UTC` is marked as deprecated in favour of `GetUtcOffset`.
+
 ## [1.1.1] - 2026-12-04
 
 ### 🐛 Fixes

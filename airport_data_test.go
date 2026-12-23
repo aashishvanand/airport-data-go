@@ -1,3 +1,5 @@
+//go:build !airportdata_lite
+
 package airportdata
 
 import (
@@ -266,14 +268,14 @@ func TestFindAirports(t *testing.T) {
 		}
 
 		for _, a := range withService {
-			if !isScheduledService(a) {
+			if !isScheduledService(&a) {
 				t.Errorf("expected scheduled service for airport %s", a.IATA)
 				break
 			}
 		}
 
 		for _, a := range withoutService {
-			if isScheduledService(a) {
+			if isScheduledService(&a) {
 				t.Errorf("expected no scheduled service for airport %s", a.IATA)
 				break
 			}
@@ -466,9 +468,9 @@ func TestGetLargestAirportsByContinent(t *testing.T) {
 		}
 		// Check sorted by runway length descending
 		for i := 0; i < len(airports)-1; i++ {
-			if airports[i].RunwayLength < airports[i+1].RunwayLength {
+			if valueOr0(airports[i].RunwayLength) < valueOr0(airports[i+1].RunwayLength) {
 				t.Errorf("airports not sorted by runway length: %d < %d",
-					airports[i].RunwayLength, airports[i+1].RunwayLength)
+					valueOr0(airports[i].RunwayLength), valueOr0(airports[i+1].RunwayLength))
 			}
 		}
 	})
@@ -483,9 +485,9 @@ func TestGetLargestAirportsByContinent(t *testing.T) {
 		}
 		// Check sorted by elevation descending
 		for i := 0; i < len(airports)-1; i++ {
-			if airports[i].ElevationFt < airports[i+1].ElevationFt {
+			if valueOr0(airports[i].ElevationFt) < valueOr0(airports[i+1].ElevationFt) {
 				t.Errorf("airports not sorted by elevation: %d < %d",
-					airports[i].ElevationFt, airports[i+1].ElevationFt)
+					valueOr0(airports[i].ElevationFt), valueOr0(airports[i+1].ElevationFt))
 			}
 		}
 	})

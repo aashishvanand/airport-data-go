@@ -1,0 +1,37 @@
+name: Data sync check
+
+# Fails when data/airports.json differs from airport-data-js, the source of the dataset.
+# To fix it, sync the data as described in CONTRIBUTING.md.
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Compare with airport-data-js
+      run: |
+        upstream="$RUNNER_TEMP/airports.json"
+        curl -fsSL --retry 3 -o "$upstream" \
+          https://raw.githubusercontent.com/aashishvanand/airport-data-js/main/data/airports.json
+        if cmp -s "$upstream" data/airports.json; then
+          echo "data/airports.json is up to date."
+          exit 0
+        fi
+        echo "Airports here: $(jq length data/airports.json), in airport-data-js: $(jq length "$upstream")"
+        diff -u data/airports.json "$upstream" | head -n 100 || true
+        echo "::error file=data/airports.json::data/airports.json differs from airport-data-js"
+        exit 1

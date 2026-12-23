@@ -91,7 +91,7 @@ func airportLocation(code string) (string, *time.Location, error) {
 		return "", nil, err
 	}
 	if a.Timezone == "" {
-		return "", nil, fmt.Errorf("no time zone for airport: %s", code)
+		return "", nil, notFoundf("no time zone for airport: %s", code)
 	}
 	if loc, ok := locationCache.Load(a.Timezone); ok {
 		return a.Timezone, loc.(*time.Location), nil
@@ -215,6 +215,10 @@ func GetLocalTime(code string, t time.Time) (*AirportLocalTime, error) {
 
 // FormatAirportTime formats instant t in an airport's local time with a Go time layout.
 // A zero t means now; an empty layout means DefaultTimeLayout ("Nov 10, 2026, 9:00 AM").
+//
+// There is no localisation: like the time package, it always writes English month and day
+// names. airport-data-js takes a locale and Intl options here. For other languages, format
+// AirportLocalTime.Local with a localisation library.
 func FormatAirportTime(code string, t time.Time, layout string) (string, error) {
 	_, loc, err := airportLocation(code)
 	if err != nil {
