@@ -1,3 +1,5 @@
+//go:build !airportdata_lite
+
 package airportdata
 
 import (
@@ -267,7 +269,7 @@ func TestNewFieldsAndFilters(t *testing.T) {
 		t.Error("HBE was merged into ALY")
 	}
 	aly, _ := GetAirportByIata("ALY")
-	if aly[0].ICAO != "HEAX" || aly[0].ElevationFt != 171 || aly[0].CityCode != "ALY" {
+	if aly[0].ICAO != "HEAX" || valueOr0(aly[0].ElevationFt) != 171 || aly[0].CityCode != "ALY" {
 		t.Errorf("ALY = %+v", aly[0])
 	}
 }
@@ -489,7 +491,7 @@ func TestReviewDataFixes(t *testing.T) {
 		{"ENU", 466, "Enugu"},
 	} {
 		a, err := GetAirportByIata(c.iata)
-		if err != nil || float64(a[0].ElevationFt) != c.elev || a[0].City != c.city {
+		if err != nil || float64(valueOr0(a[0].ElevationFt)) != c.elev || a[0].City != c.city {
 			t.Errorf("%s = %+v, %v", c.iata, a, err)
 		}
 	}

@@ -11,13 +11,16 @@ permissions: read-all
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
-        go-version: ['1.26']
+        go-version: ['1.21', 'oldstable', 'stable']
 
     steps:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup Go ${{ matrix.go-version }}
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -39,11 +42,13 @@ jobs:
   release:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.ref == 'refs/heads/release'
     permissions:
       contents: write
 
     steps:
+    # Keeps its credentials, unlike the other jobs: a later step pushes the tag.
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -52,63 +57,55 @@ jobs:
     - name: Setup Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.26'
+        go-version: 'stable'
 
     - name: Read version from VERSION file
       id: version
       run: |
-        VERSION=$(cat VERSION | tr -d '[:space:]')
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "tag=v$VERSION" >> $GITHUB_OUTPUT
-
-    - name: Check if tag already exists
-      id: check-tag
-      run: |
-        TAG="v$(cat VERSION | tr -d '[:space:]')"
-        if git rev-parse "$TAG" >/dev/null 2>&1; then
-          echo "exists=true" >> $GITHUB_OUTPUT
+        VERSION=$(tr -d '[:space:]' < VERSION)
+        echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+        if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
         else
-          echo "exists=false" >> $GITHUB_OUTPUT
+          echo "exists=false" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Run tests
-      if: steps.check-tag.outputs.exists == 'false'
-      run: go test -v -race ./...
+    # Before the tag is pushed, so a version without a changelog section releases nothing.
+    - name: Write release notes
+      if: steps.version.outputs.exists == 'false'
+      env:
+        TAG: ${{ steps.version.outputs.tag }}
+      run: |
+        ./scripts/release_notes.sh "${TAG#v}" > "$RUNNER_TEMP/release-notes.md"
+        cat "$RUNNER_TEMP/release-notes.md"
 
     - name: Create and push tag
-      if: steps.check-tag.outputs.exists == 'false'
+      if: steps.version.outputs.exists == 'false'
+      env:
+        TAG: ${{ steps.version.outputs.tag }}
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        git tag -a "${{ steps.version.outputs.tag }}" -m "Release ${{ steps.version.outputs.tag }}"
-        git push origin "${{ steps.version.outputs.tag }}"
+        git tag -a "$TAG" -m "Release $TAG"
+        git push origin "$TAG"
 
     - name: Index on Go module proxy
-      if: steps.check-tag.outputs.exists == 'false'
-      run: GOPROXY=proxy.golang.org go list -m github.com/aashishvanand/airport-data-go@${{ steps.version.outputs.tag }}
+      if: steps.version.outputs.exists == 'false'
+      env:
+        TAG: ${{ steps.version.outputs.tag }}
+      run: GOPROXY=proxy.golang.org go list -m "github.com/aashishvanand/airport-data-go@$TAG"
 
     - name: Create GitHub Release
-      if: steps.check-tag.outputs.exists == 'false'
-      uses: actions/create-release@0cb9c9b65d5d1901c1f53e5e66eaf4afd303e70e # v1
+      if: steps.version.outputs.exists == 'false'
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ steps.version.outputs.tag }}
-        release_name: Release ${{ steps.version.outputs.tag }}
-        body: |
-          ## Release ${{ steps.version.outputs.tag }}
-
-          Install or update:
-          ```
-          go get github.com/aashishvanand/airport-data-go@${{ steps.version.outputs.tag }}
-          ```
-
-          See [CHANGELOG.md](https://github.com/aashishvanand/airport-data-go/blob/release/CHANGELOG.md) for details.
-        draft: false
-        prerelease: false
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ steps.version.outputs.tag }}
+      run: |
+        gh release create "$TAG" --verify-tag --title "Release $TAG" \
+          --notes-file "$RUNNER_TEMP/release-notes.md"
 
     - name: Skip release (tag already exists)
-      if: steps.check-tag.outputs.exists == 'true'
-      run: |
-        echo "Tag ${{ steps.version.outputs.tag }} already exists"
-        echo "Skipping release step"
+      if: steps.version.outputs.exists == 'true'
+      env:
+        TAG: ${{ steps.version.outputs.tag }}
+      run: echo "Tag $TAG already exists, nothing to release"

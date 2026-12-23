@@ -69,8 +69,23 @@ Triggered on every push or pull request to `main`.
 **What it does:**
 - Runs `go mod verify`
 - Runs `go vet ./...`
-- Runs tests with race detection and coverage (`go test -v -race -coverprofile=coverage.out ./...`)
-- Tests on Go 1.26 (minimum version required by `go.mod`)
+- Runs tests with race detection and coverage (`go test -v -race -coverprofile=coverage.out ./...`), including the dataset validation
+- Tests the lite build (`go test -tags airportdata_lite ./...`)
+- Tests on Go 1.21 (minimum version required by `go.mod`) and the two latest Go releases
+- Checks formatting with `gofmt` and runs `staticcheck` and `govulncheck`
+
+CodeQL and OpenSSF Scorecard run in their own workflows. A weekly workflow fails when
+`data/airports.json` differs from airport-data-js.
+
+### Updating the Dataset
+
+`data/airports.json` is a copy of the file in airport-data-js; fix data there. After replacing it,
+rebuild the compressed files that the library embeds, and commit all three:
+
+```bash
+go generate ./...
+go test ./...
+```
 
 ### Release Workflow
 
@@ -83,7 +98,7 @@ Triggered when code is pushed to the `release` branch.
 4. If the tag is new:
    - Creates an annotated git tag `vX.Y.Z`
    - Indexes the module on the Go module proxy (`proxy.golang.org`)
-   - Creates a GitHub Release
+   - Creates a GitHub Release with the version's section of `CHANGELOG.md` (the release stops before tagging if there is none)
 
 ## Making a Release
 
@@ -134,17 +149,26 @@ The current version is tracked in the `VERSION` file at the repository root.
 
 ```
 airport-data-go/
-├── .github/
-│   ├── dependabot.yml          # Automated dependency updates
-│   └── workflows/
-│       ├── ci.yml              # CI on push/PR to main
-│       └── release.yml         # Release on push to release branch
+├── .github/workflows/          # CI, CodeQL, Scorecard, data sync check, release
 ├── data/
-│   └── airports.json           # Embedded airport database
-├── airport_data.go             # Library source code
-├── airport_data_test.go        # Test suite
+│   ├── airports.json           # Airport database, copied from airport-data-js
+│   └── *.columns.gz            # Generated from it and embedded (full and lite)
+├── internal/gendata/           # Generator for the embedded files (go generate)
+├── scripts/release_notes.sh    # Release notes from CHANGELOG.md
+├── testdata/js_tools.json      # Tool definitions of airport-data-js, for comparison
+├── airport_data.go             # Types, lookups, statistics, bulk operations
+├── dataset*.go                 # Embedding and decoding of the dataset
+├── errors.go                   # ErrNotFound and ErrInvalidInput
+├── filter.go                   # FindAirportsFilter
+├── geo.go                      # Distances and the latitude index
+├── search.go                   # Ranked search and city lookups
+├── timezone.go, tz_data.go     # Local time helpers and time zone names
+├── tools.go, tools.json        # LLM tool definitions and ExecuteTool
+├── *_test.go                   # Tests, fuzz tests and benchmarks
 ├── go.mod                      # Go module definition
+├── CHANGELOG.md                # Release notes
 ├── VERSION                     # Current release version
+├── SECURITY.md                 # How to report vulnerabilities
 ├── LICENSE                     # CC BY 4.0
 ├── README.md                   # Documentation and API reference
 └── CONTRIBUTING.md             # This file
@@ -165,6 +189,12 @@ go tool cover -func=coverage.out
 
 # Run a specific test
 go test -run TestGetAirportByIata ./...
+
+# Run the benchmarks
+go test -run '^$' -bench . .
+
+# Fuzz the search
+go test -run '^$' -fuzz FuzzSearch -fuzztime 30s .
 ```
 
 ## Code Guidelines
