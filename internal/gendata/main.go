@@ -119,15 +119,47 @@ func encode(records []record, columns []column) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// checkRequired rejects null and missing values, which encoding/json would turn into 0 or
+// "" without an error. Only the two optional numbers may be null, and only US airports
+// have the faa_code key.
+func checkRequired(source []byte) error {
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(source, &rows); err != nil {
+		return err
+	}
+	for i, row := range rows {
+		for _, c := range append(append([]column(nil), columns...), urlColumns...) {
+			value, present := row[c.name]
+			null := string(value) == "null"
+			switch {
+			case !present && c.name != "faa_code":
+				return fmt.Errorf("record %d (%s): %s is missing", i, row["iata"], c.name)
+			case null && c.name != "elevation_ft" && c.name != "runway_length":
+				return fmt.Errorf("record %d (%s): %s is null", i, row["iata"], c.name)
+			}
+		}
+	}
+	return nil
+}
+
+// parse decodes airports.json strictly.
+func parse(source []byte) ([]record, error) {
+	decoder := json.NewDecoder(bytes.NewReader(source))
+	decoder.DisallowUnknownFields()
+	var records []record
+	if err := decoder.Decode(&records); err != nil {
+		return nil, err
+	}
+	return records, checkRequired(source)
+}
+
 func run(dir string) error {
 	source, err := os.ReadFile(filepath.Join(dir, "airports.json"))
 	if err != nil {
 		return err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(source))
-	decoder.DisallowUnknownFields()
-	var records []record
-	if err := decoder.Decode(&records); err != nil {
+	records, err := parse(source)
+	if err != nil {
 		return fmt.Errorf("airports.json: %w", err)
 	}
 

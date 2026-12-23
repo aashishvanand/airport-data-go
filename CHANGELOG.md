@@ -17,7 +17,7 @@ Changes follow [airport-data-js](https://github.com/aashishvanand/airport-data-j
 ### 🆕 New Features
 
 - **LLM tools**: `AirportTools` returns the JSON Schema tool definitions of airport-data-js, and `ExecuteTool` validates arguments and calls the function ([#22](https://github.com/aashishvanand/airport-data-go/issues/22)).
-- **`ErrNotFound` and `ErrInvalidInput`** for `errors.Is` ([#24](https://github.com/aashishvanand/airport-data-go/issues/24)). Messages of not-found errors are unchanged.
+- **`ErrNotFound` and `ErrInvalidInput`** for `errors.Is` ([#24](https://github.com/aashishvanand/airport-data-go/issues/24)).
 - **More filters** in `FindAirportsFilter`: `IATA`, `ICAO`, `Timezone` (retired names work), `Name`, `ScheduledService`, `ElevationFt`, `RunwayLength` and the URL fields.
 - **Lite build**: `-tags airportdata_lite` embeds only airports with an IATA code, without URLs.
 - **Go 1.21 is enough**; 1.26.1 was required before.

@@ -108,25 +108,26 @@ Only maintainers with push access to the `release` branch can make releases.
 
 1. **Ensure `main` is stable.** All tests should be passing on CI.
 
-2. **Bump the version** in the `VERSION` file on `main`:
+2. **Prepare the release** in a pull request into `main`:
+   - Write the new version to `VERSION`, for example `1.2.0`.
+   - In `CHANGELOG.md`, add a `## [1.2.0] - YYYY-MM-DD` heading below `## [Unreleased]`, so the
+     collected notes belong to the version and `[Unreleased]` is empty for the next changes. The
+     release stops if the version has no notes.
+   - From v2 on, the module path in `go.mod` must end in the major version (`/v2`). The release
+     stops if the two do not agree.
+
    ```bash
-   git checkout main
-   echo "1.2.0" > VERSION
-   git add VERSION
-   git commit -m "chore: bump version to 1.2.0"
-   git push origin main
+   git checkout -b chore/release-1.2.0
+   ./scripts/release_notes.sh 1.2.0   # preview the notes
+   git add VERSION CHANGELOG.md
+   git commit -m "chore: release 1.2.0"
+   git push -u origin HEAD
+   gh pr create --base main --fill
    ```
 
-3. **Merge `main` into `release`:**
+3. **Open a pull request from `main` into `release`** and merge it with a merge commit:
    ```bash
-   git checkout release
-   git merge main
-   git push origin release
-   ```
-
-4. **Switch back to `main`:**
-   ```bash
-   git checkout main
+   gh pr create --base release --head main --title "Release 1.2.0"
    ```
 
 The release workflow will automatically create the tag, GitHub Release, and index the new version on the Go module proxy. After a few minutes, users can install it with:
