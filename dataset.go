@@ -58,6 +58,7 @@ func decodeDataset(payload []byte) ([]Airport, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer zr.Close()
 	var b strings.Builder
 	if _, err := io.Copy(&b, zr); err != nil {
 		return nil, err

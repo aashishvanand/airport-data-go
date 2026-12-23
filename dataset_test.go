@@ -5,6 +5,7 @@ package airportdata
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -45,19 +46,18 @@ func TestEmbeddedDatasetIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := 0
+	round4 := func(f float64) float64 { return math.Round(f*1e4) / 1e4 }
+	var want []Airport
 	for _, a := range source {
 		if a.IATA == "" {
 			continue
 		}
-		if next >= len(lite) || lite[next].IATA != a.IATA || lite[next].Name != a.Name ||
-			!reflect.DeepEqual(lite[next].ElevationFt, a.ElevationFt) {
-			t.Fatalf("the lite dataset differs at %s: run go generate ./...", a.IATA)
-		}
-		next++
+		a.Latitude, a.Longitude = round4(a.Latitude), round4(a.Longitude)
+		a.Wikipedia, a.Website, a.Flightradar24URL, a.RadarboxURL, a.FlightawareURL = "", "", "", "", ""
+		want = append(want, a)
 	}
-	if next != len(lite) {
-		t.Fatalf("the lite dataset has %d airports, want %d: run go generate ./...", len(lite), next)
+	if !reflect.DeepEqual(lite, want) {
+		t.Fatal("the lite dataset differs from data/airports.json: run go generate ./...")
 	}
 }
 

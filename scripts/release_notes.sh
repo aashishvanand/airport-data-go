@@ -14,13 +14,15 @@ if [ -z "${section//[[:space:]]/}" ]; then
   exit 1
 fi
 
+module=$(cd "$(dirname "$0")/.." && go list -m)
+
 cat <<NOTES
 $section
 
 ### 📦 Installation
 
 \`\`\`
-go get github.com/aashishvanand/airport-data-go@v$version
+go get $module@v$version
 \`\`\`
 
 See [CHANGELOG.md](https://github.com/aashishvanand/airport-data-go/blob/v$version/CHANGELOG.md) for the full history.

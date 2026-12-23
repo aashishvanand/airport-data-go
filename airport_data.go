@@ -668,8 +668,8 @@ func GetMultipleAirports(codes []string) ([]*Airport, error) {
 }
 
 // CalculateDistanceMatrix calculates distances between all pairs of airports in a list.
-// Takes 2 to 100 codes. Returns ErrInvalidInput for any other number of codes and
-// ErrNotFound if a code matches no airport.
+// Takes 2 to 100 codes. Returns ErrInvalidInput for any other number of codes or a
+// malformed code, and ErrNotFound if a code matches no airport.
 func CalculateDistanceMatrix(codes []string) (*DistanceMatrix, error) {
 	if err := ensureLoaded(); err != nil {
 		return nil, err
@@ -688,7 +688,7 @@ func CalculateDistanceMatrix(codes []string) (*DistanceMatrix, error) {
 	for i, code := range codes {
 		a, err := resolveAirport(code)
 		if err != nil {
-			return nil, notFoundf("invalid airport code: %s", code)
+			return nil, err
 		}
 		resolvedAirports[i] = *a
 		resolvedCodes[i] = normalizeCode(code)
@@ -815,7 +815,7 @@ func IsAirportOperational(code string) (bool, error) {
 	}
 	a, err := resolveAirport(code)
 	if err != nil {
-		return false, notFoundf("invalid airport code: %s", code)
+		return false, err
 	}
 	return isScheduledService(a), nil
 }
@@ -824,9 +824,13 @@ func IsAirportOperational(code string) (bool, error) {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-// resolveAirport looks up an airport by IATA code first, then ICAO code.
+// resolveAirport looks up an airport by IATA or ICAO code. It returns ErrInvalidInput for
+// a code that has neither format and ErrNotFound for an unknown one.
 func resolveAirport(code string) (*Airport, error) {
 	c := normalizeCode(code)
+	if !iataRegexp.MatchString(c) && !icaoRegexp.MatchString(c) {
+		return nil, invalidf("invalid airport code: %.64q: provide a 3-letter IATA or 4-character ICAO code", code)
+	}
 
 	// Try IATA first
 	if indices, ok := iataIndex[c]; ok && len(indices) > 0 {
