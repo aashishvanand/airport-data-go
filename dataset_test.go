@@ -73,9 +73,7 @@ func TestDecodeDatasetErrors(t *testing.T) {
 // knownProblems are bad values that came with the data from airport-data-js. Fix them
 // there, not in our copy, and remove the entry after the sync.
 var knownProblems = map[string]bool{
-	"YKII: impossible runway length -10 ft": true, // fixed in airport-data-js 4.2.0
-	"YMLT: impossible runway length -10 ft": true, // fixed in airport-data-js 4.2.0
-	`CYR6: bad iata "YR6"`:                  true,
+	`CYR6: bad iata "YR6"`: true,
 }
 
 // TestDatasetIsValid has the checks of airport-data-js scripts/check_duplicates.ts.
@@ -142,8 +140,12 @@ func TestDatasetIsValid(t *testing.T) {
 		if e := a.ElevationFt; e != nil && (*e < -1500 || *e > 14600) {
 			report(a, "impossible elevation %d ft", *e)
 		}
-		if r := a.RunwayLength; r != nil && *r <= 0 {
+		// The longest paved runways are 16,404 ft; only heliports have less than 300 ft.
+		if r := a.RunwayLength; r != nil && (*r <= 0 || *r > 16500 || *r < 300 && a.Type != "heliport") {
 			report(a, "impossible runway length %d ft", *r)
+		}
+		if a.CountryCode == "NL" && a.ICAO != "" && !strings.HasPrefix(a.ICAO, "EH") {
+			report(a, "Dutch airport with a foreign ICAO code")
 		}
 		if current, retired := tzRenames[a.Timezone]; retired {
 			report(a, "retired time zone %s, use %s", a.Timezone, current)

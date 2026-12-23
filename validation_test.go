@@ -155,10 +155,10 @@ func TestStatsAveragesMatchJS(t *testing.T) {
 		country           string
 		elevation, runway float64
 	}{
-		{"US", 1284, 5036},
-		{"AE", 143, 11636},
-		{"NL", 949, 5937},
-		{"SG", 52, 9989},
+		{"US", 1284, 4958},
+		{"AE", 143, 10195},
+		{"NL", 142, 5192},
+		{"SG", 52, 9360},
 	} {
 		s, err := GetAirportStatsByCountry(c.country)
 		if err != nil || s.AverageElevation != c.elevation || s.AverageRunwayLength != c.runway {
@@ -166,7 +166,7 @@ func TestStatsAveragesMatchJS(t *testing.T) {
 		}
 	}
 	s, err := GetAirportStatsByContinent("OC")
-	if err != nil || s.AverageElevation != 679 || s.AverageRunwayLength != 4072 {
+	if err != nil || s.AverageElevation != 679 || s.AverageRunwayLength != 4142 {
 		t.Errorf("OC = %+v, %v", s, err)
 	}
 }

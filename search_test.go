@@ -63,7 +63,7 @@ func TestSearchRanking(t *testing.T) {
 		{"LON", []string{"LHR", "LGW", "STN", "LTN", "LCY", "SEN"}, []SearchMatchType{MatchCityCode}},
 		{"heathrow", []string{"LHR"}, []SearchMatchType{MatchName}},
 		{"frankfrut", []string{"FRA", "HHN", "KFKR", "FFT", "QEF", "K6B4"}, []SearchMatchType{MatchFuzzy}},
-		{"paris", []string{"ORY", "CDG", "BVA", "XCR", "JDP", "JPU"}, nil},
+		{"paris", []string{"CDG", "ORY", "BVA", "XCR", "JDP", "JPU"}, nil},
 		{"zurich", []string{"ZRH", "LSMD"}, nil},
 		{"Bombay", []string{"BOM", "HLBU"}, []SearchMatchType{MatchCityCode, MatchFuzzy}},
 		{"lhr", []string{"LHR"}, []SearchMatchType{MatchIATA}},
@@ -96,13 +96,13 @@ func TestSearchRanking(t *testing.T) {
 	}
 
 	results, _ := Search("New York", nil)
-	if results[0].Score != 8129.57 {
-		t.Errorf("JFK score = %v, want 8129.57", results[0].Score)
+	if results[0].Score != 8129.51 {
+		t.Errorf("JFK score = %v, want 8129.51", results[0].Score)
 	}
 }
 
 func TestSearchOptions(t *testing.T) {
-	if got := searchCodes(t, "paris", &SearchOptions{ScheduledOnly: true, Limit: 3}); !reflect.DeepEqual(got, []string{"ORY", "CDG", "BVA"}) {
+	if got := searchCodes(t, "paris", &SearchOptions{ScheduledOnly: true, Limit: 3}); !reflect.DeepEqual(got, []string{"CDG", "ORY", "BVA"}) {
 		t.Errorf("scheduledOnly = %v", got)
 	}
 	if got := searchCodes(t, "london", &SearchOptions{CountryCode: "gb", Types: []string{"large_airport"}}); !reflect.DeepEqual(got, []string{"LHR", "LGW", "STN", "LTN", "LCY"}) {
@@ -155,7 +155,7 @@ func TestGetAirportsByCity(t *testing.T) {
 		"sao paulo": {"GRU", "CGH", "RTE"},
 		"Bombay":    {"BOM"},
 		"New York":  {"JFK", "LGA", "TSS", "JRA", "NYS", "JRB"},
-		"Paris":     {"ORY", "CDG", "KPRG", "LBG", "PRX", "PHT"},
+		"Paris":     {"CDG", "ORY", "KPRG", "LBG", "PRX", "PHT"},
 		"Nowhere":   {},
 	}
 	for city, want := range cases {
@@ -244,7 +244,7 @@ func TestTypeLimit(t *testing.T) {
 
 func TestNewFieldsAndFilters(t *testing.T) {
 	count, _ := GetAirportCount(nil)
-	if count != 18765 {
+	if count != 18766 {
 		t.Errorf("count = %d", count)
 	}
 	faa, _ := FindAirports(FindAirportsFilter{FAACode: "80f"})
@@ -337,9 +337,9 @@ func TestSearchMultiWordTypos(t *testing.T) {
 		want  string
 		score float64
 	}{
-		{"John F Kenedy", "JFK", 929.57},
-		{"Charles de Gaule", "CDG", 926.81},
-		{"Kenedy Internatonal", "JFK", 729.57},
+		{"John F Kenedy", "JFK", 929.51},
+		{"Charles de Gaule", "CDG", 928.83},
+		{"Kenedy Internatonal", "JFK", 729.51},
 		{"heathrow airprt", "LHR", 927.8},
 	} {
 		got, err := Search(c.query, nil)
@@ -501,4 +501,29 @@ func sortedCopy(s []string) []string {
 	out := slices.Clone(s)
 	slices.Sort(out)
 	return out
+}
+
+func TestDataSync420(t *testing.T) {
+	for code, want := range map[string]int{
+		"IST": 13451, // was 4100: metres
+		"BUF": 8829,  // was 15
+		"VLC": 10548, // from Wikipedia: OurAirports is wrong
+		"KNS": 5198,  // was -10
+	} {
+		a, err := GetAirportByIata(code)
+		if err != nil || valueOr0(a[0].RunwayLength) != want {
+			t.Errorf("%s = %+v, %v; want a runway of %d ft", code, a, err, want)
+		}
+	}
+	zzh, err := GetAirportByIata("ZZH")
+	if err != nil || zzh[0].ICAO != "ZSZF" {
+		t.Errorf("ZZH = %+v, %v", zzh, err)
+	}
+	qar, err := GetAirportByIata("QAR") // a Dutch bus station that had a British ICAO code
+	if err != nil || qar[0].ICAO != "" {
+		t.Errorf("QAR = %+v, %v", qar, err)
+	}
+	if bsz, err := GetAirportsByCityCode("BSZ"); err != nil || len(bsz) == 0 {
+		t.Errorf("BSZ city = %v, %v", bsz, err)
+	}
 }
